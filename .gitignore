@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+coverage.xml
+.audit-requirements.txt
+.mypy_cache/
+# Environment and secrets
+.env
+.env.*
+!.env.example
+local.settings.json
+# Node
+node_modules/
+apps/*/dist/
+packages/*/dist/
+coverage/
+*.tsbuildinfo
+.vite/
+npm-debug.log*
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+.legacy/
