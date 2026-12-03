@@ -1,0 +1,9 @@
+**
+!go.mod
+!go.sum
+!libs/
+!libs/platform-auth/
+!libs/platform-auth/**
+!services/
+!services/svc-identity/
+!services/svc-identity/**

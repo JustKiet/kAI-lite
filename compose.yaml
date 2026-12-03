@@ -1,0 +1,74 @@
+x-authentik: &authentik
+  image: ghcr.io/goauthentik/server:2026.8.7
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+  environment: &authentik-env
+    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?Set AUTHENTIK_SECRET_KEY}
+    AUTHENTIK_POSTGRESQL__HOST: postgres
+    AUTHENTIK_POSTGRESQL__NAME: authentik
+    AUTHENTIK_POSTGRESQL__USER: authentik
+    AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD:?Set AUTHENTIK_DB_PASSWORD}
+  volumes:
+    - authentik-data:/data
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      AUTHENTIK_DB_PASSWORD: ${AUTHENTIK_DB_PASSWORD:?Set AUTHENTIK_DB_PASSWORD}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./infra/identity/postgres-init.sh:/docker-entrypoint-initdb.d/10-identity.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  authentik:
+    <<: *authentik
+    command: server
+    ports:
+      - "127.0.0.1:${AUTHENTIK_PORT:-9000}:9000"
+
+  authentik-worker:
+    <<: *authentik
+    command: worker
+    environment:
+      <<: *authentik-env
+      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:-}
+      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL:-}
+      AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:-}
+
+  svc-identity:
+    build:
+      context: .
+      dockerfile: services/svc-identity/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://identity:${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD}@postgres:5432/identity?sslmode=disable
+      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-http://localhost:9000/application/o/kai-desktop/}
+      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-kai-desktop}
+      AUTHENTIK_JWKS_URL: ${AUTHENTIK_JWKS_URL:-http://authentik:9000/application/o/kai-desktop/jwks/}
+      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:-http://authentik:9000}
+      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      INITIAL_ORG_NAME: ${INITIAL_ORG_NAME:-Kai}
+      INITIAL_ORG_SLUG: ${INITIAL_ORG_SLUG:-kai}
+      INITIAL_ORG_ADMIN_EMAIL: ${INITIAL_ORG_ADMIN_EMAIL:-}
+      INITIAL_GROUPS: ${INITIAL_GROUPS:-}
+      CONSENT_VERSION: ${CONSENT_VERSION:-v1}
+    ports:
+      - "127.0.0.1:${IDENTITY_PORT:-8003}:8003"
+
+volumes:
+  pg-data:
+  authentik-data:
