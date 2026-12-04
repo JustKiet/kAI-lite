@@ -22,7 +22,6 @@ type Config struct {
 	InitialAdminEmail string
 	ConsentVersion    string
 	AuditKey          string
-	Accounts          *Accounts
 }
 
 type server struct {

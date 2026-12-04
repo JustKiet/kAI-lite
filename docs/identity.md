@@ -2,28 +2,55 @@
 
 ## Local setup
 
-Use Docker Compose and copy `.env.example` to `.env` in a fresh checkout. In an existing checkout, add the example keys to your local environment file. Generate an independent value with `openssl rand -hex 32` for each of the five secret settings. Hex keeps the identity database password safe to put directly in the local connection URL. Compose uses one PostgreSQL instance with separate databases and roles for Authentik and Identity.
+Authelia runs in one container with SQLite and a file-backed account list. PostgreSQL stores kAI users, memberships, invitations and consent.
 
-1. Run `docker compose up -d postgres authentik authentik-worker`.
-2. Open `http://localhost:9000/if/flow/initial-setup/` and set the Authentik administrator credentials.
-3. Create an **OAuth2/OIDC** application with slug `kai-desktop`, client ID `kai-desktop`, client type **Public**, and strict redirect URIs for your desktop or test client. Use authorization code with PKCE S256. Set an access-token lifetime of about five minutes. Enable authorization code and refresh token grants. Keep the per-provider issuer, select an RSA signing key, leave encryption off, and enable **Include claims in id_token** so Authentik includes the profile claims in access tokens. The desktop should send the access token and request `openid profile email offline_access`.
-4. Select **User ID** as the subject mode if using the account API. Use the same mode for the life of the deployment, since the subject owns the link between an Authentik account and its application user ID. The Go service defaults to the per-application JWKS path. Compose uses a private JWKS URL and still checks the exact browser-facing issuer, including its trailing slash.
-5. Create an Authentik group named `org_admin` and add the initial workspace admin to it. The default `profile` scope mapping sends Authentik group names. Optionally use `INITIAL_ORG_ADMIN_EMAIL` instead, with an email verification flow that supplies a trusted `email_verified` claim. Authentik defaults that claim to false. Set `INITIAL_GROUPS` to comma-separated workspace group names to map additional Authentik groups.
-6. Run `docker compose up -d --build svc-identity` and check `curl -fsS http://localhost:8003/health`. Call `POST /me/sync` with the Authentik access token after sign-in and refresh. `GET /me` and `GET /me/scopes` return the resulting profile and workspace access.
+1. Copy `.env.example` to `.env` in a fresh checkout. In an existing checkout, add the new settings to the local file. Set each of the six identity secret fields to its own value from `openssl rand -hex 32`.
+2. Add `127.0.0.1 auth.kai.test` to your hosts file. Install mkcert and run the following from the repository root to create trusted local TLS and a separate OIDC signing key. [mkcert installation](https://github.com/FiloSottile/mkcert#installation)
 
-If you change the Authentik host port or application slug, update `AUTHENTIK_ISSUER` and, when changing the slug, `AUTHENTIK_JWKS_URL` too. Use HTTPS on external deployments and expose only the public API paths through your ingress. Keep `/internal/*` on the backend network and give its signing key only to trusted services. For local Go development, provide `DATABASE_URL`, `AUTHENTIK_ISSUER`, `AUTHENTIK_CLIENT_ID`, and `INTERNAL_SIGNING_KEY`, then run `make svc-identity`.
+   ```sh
+   mkcert -install
+   mkdir -p infra/identity/authelia/local
+   (
+     cd infra/identity/authelia/local
+     umask 077
+     mkcert -cert-file tls.crt -key-file tls.key auth.kai.test
+     cp "$(mkcert -CAROOT)/rootCA.pem" ca.crt
+     chmod 644 ca.crt
+     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out oidc.key
+   )
+   ```
 
-[Authentik Compose installation](https://docs.goauthentik.io/install-config/install/docker-compose/) · [Authentik OAuth2/OIDC provider](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/) · [Email verification](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/) · [Provider property mappings](https://docs.goauthentik.io/add-secure-apps/providers/property-mappings/)
+3. Generate an Argon2id password hash with the following command. It prompts for the password.
+
+   ```sh
+   docker run --rm -it ghcr.io/authelia/authelia:4.39.28 authelia crypto hash generate argon2
+   ```
+
+   Create `infra/identity/authelia/local/users.yml` with the administrator account. Paste the generated digest as the password value. Keep usernames stable and assign each account a unique email you control.
+
+   ```yaml
+   users:
+     kaiadmin:
+       displayname: Kai Admin
+       email: <your verified email address>
+       password: '<paste the Argon2id digest>'
+       groups: [org_admin]
+   ```
+
+4. Set `INITIAL_ORG_ADMIN_EMAIL` in `.env` to the same email address. This grants the first matching sign-in account the initial workspace administrator role. Run `docker compose up -d --build`. Check `curl -fsS http://localhost:8003/health` and open `https://auth.kai.test:9000/.well-known/openid-configuration`.
+5. Configure the desktop or test client with issuer `https://auth.kai.test:9000`, public client ID `kai-desktop`, and the exact callback URL set in `OIDC_REDIRECT_URI`. Use authorization code with PKCE S256 and request `openid profile email groups offline_access`. Send the returned access token to `POST /me/sync` after sign-in and refresh. `GET /me` and `GET /me/scopes` return the application profile and workspace access.
+
+The access token audience is `kai-api` by default. Go services verify the exact issuer and fetch its RS256 keys from `/jwks.json`. Set `OIDC_JWKS_URL` for a custom JWKS endpoint. Compose shares the browser-facing hostname through a network alias and mounts the local CA for Go. If you change `AUTHELIA_HOST`, update the hosts entry and TLS certificate. The default issuer follows `AUTHELIA_HOST` and `AUTHELIA_PORT`. For local Go development, set `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` and `INTERNAL_SIGNING_KEY`, then run `make svc-identity`. Keep `/internal/*` on the backend network and give its signing key only to trusted services.
+
+[Authelia user database](https://www.authelia.com/configuration/first-factor/file/) · [Authelia OIDC clients](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/)
 
 ## Account invitations
 
-An invitation without account creation applies to an existing Authentik account with a verified email. If the service created the account, the invitation is bound to its immutable Authentik subject. A pending invitation applies its role and groups as manual memberships on sync.
+Add the user's sign-in account to `users.yml`, then invite its email from kAI. Identity trusts the email in the signed token because the operator controls the Authelia account file. On the next sync, a pending invitation matching that email applies its role and groups as manual memberships. A sign-in account without a pending invitation syncs with the default member role and any claim-derived groups. Add shared group names to `INITIAL_GROUPS` to seed the corresponding workspace groups.
 
-To enable `create_account: true`, set a recovery flow on the Authentik brand that serves the application. A link-only flow can use a password Prompt stage followed by a User Write stage set to **Never create users**. Bind the flow without an Identification stage so the Authentik recovery link supplies the account. If you use a separate self-service recovery flow that lets users identify an account, require email or another verification factor before changing its password. Use a dedicated Authentik service account and API token with permissions to view, add, change, and delete users and reset user passwords. The delete permission is used to clean up an account created by an invitation that fails to persist. Set `AUTHENTIK_API_TOKEN` and recreate the `svc-identity` container. For a new account the invitation response supplies `account_setup_url` once. Share that link with the invitee within 24 hours. Disable **Activate user on success** in any recovery email stage to keep IdP reactivation under administrator control. The legacy `temporary_password` field is null.
+The invitations endpoint reports `account_creation: false`. Send the workspace invitation without `create_account`. The legacy `account_setup_url` and `temporary_password` response fields are null. Manage sign-in credentials by updating the user file.
 
-Workspace deactivation immediately blocks Identity lookups and removes group memberships. Downstream services may still have a principal cached for up to 30 seconds. With the API token configured, Identity also synchronizes the Authentik account's enabled state. If that update fails, the application state remains authoritative and the admin action can be retried. Reactivating a user lets the next sync restore eligible claim-derived groups.
-
-[Authentik account and recovery flows](https://docs.goauthentik.io/users-sources/user/user_basic_operations/) · [Authentik Prompt stage](https://docs.goauthentik.io/add-secure-apps/flows-stages/stages/prompt/) · [Authentik User Write stage](https://docs.goauthentik.io/add-secure-apps/flows-stages/stages/user_write/) · [Authentik service accounts](https://docs.goauthentik.io/users-sources/user/account-types/service-accounts/)
+Workspace deactivation blocks Identity lookups and removes group memberships. Downstream services may have a principal cached for up to 30 seconds. To also block sign-in, set `disabled: true` for the Authelia account. Reactivating the workspace membership lets the next sync restore eligible claim-derived groups.
 
 ## API and data
 
@@ -41,7 +68,7 @@ Internal endpoints require a signed `X-Platform-Identity` header. Principals exp
 
 Org and group roles changed by workspace admins survive claim synchronization, as do explicit group removals. Consent records and display settings are independent. Worker context includes timezone or location only when the user granted the corresponding category.
 
-The service migrates a fresh PostgreSQL database and binds it to its configured issuer on startup. This setup starts with a fresh workspace. An existing Keycloak deployment would need an explicit subject-to-user-ID migration to carry over its users and application data.
+Identity binds each PostgreSQL database to one OIDC issuer. To keep an existing Authentik workspace's data, stop its containers and start Authelia in a separate Compose project by setting `COMPOSE_PROJECT_NAME=kai-authelia` in `.env`. This starts a fresh workspace and keeps the old project volumes. Carrying over existing users and application data requires a mapping from each old subject to its new Authelia subject. Back up the Authelia SQLite volume along with the Identity database to preserve that link on restores.
 
 ## Verification
 

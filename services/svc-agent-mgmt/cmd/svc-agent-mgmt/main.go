@@ -48,7 +48,7 @@ func csv(value string) []string {
 func run(logger *slog.Logger) error {
 	stop, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
-	tokens, err := auth.NewTokenValidator(os.Getenv("AUTHENTIK_ISSUER"), os.Getenv("AUTHENTIK_CLIENT_ID"), os.Getenv("AUTHENTIK_JWKS_URL"))
+	tokens, err := auth.NewTokenValidator(os.Getenv("OIDC_ISSUER"), os.Getenv("OIDC_CLIENT_ID"), os.Getenv("OIDC_AUDIENCE"), os.Getenv("OIDC_JWKS_URL"))
 	if err != nil {
 		return err
 	}

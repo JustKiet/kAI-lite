@@ -25,13 +25,16 @@ func (f testHTTPTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return recorder.Result(), nil
 }
 
-func TestAuthentikAccessToken(t *testing.T) {
+func TestAutheliaAccessToken(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var reads atomic.Int32
-	jwks := testHTTPTransport(func(w http.ResponseWriter, _ *http.Request) {
+	jwks := testHTTPTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/jwks.json" {
+			t.Errorf("unexpected JWKS path %q", r.URL.Path)
+		}
 		reads.Add(1)
 		json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 			"kid": "signing-key", "kty": "RSA", "alg": "RS256", "use": "sig",
@@ -39,32 +42,38 @@ func TestAuthentikAccessToken(t *testing.T) {
 			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
 		}}})
 	})
-	issuer := "https://authentik.example/application/o/kai-desktop/"
-	validator, err := NewTokenValidator(issuer, "desktop", "")
+	issuer := "https://auth.kai.test:9000"
+	validator, err := NewTokenValidator(issuer, "desktop", "kai-api", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	validator.client.Transport = jwks
 	for _, test := range []struct {
 		name   string
-		change func(jwt.MapClaims)
+		change func(*jwt.Token, jwt.MapClaims)
 		valid  bool
 	}{
-		{"access token", func(jwt.MapClaims) {}, true},
-		{"wrong issuer", func(c jwt.MapClaims) { c["iss"] = issuer + "other" }, false},
-		{"wrong audience", func(c jwt.MapClaims) { c["aud"] = "other" }, false},
-		{"expired", func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, false},
-		{"missing expiration", func(c jwt.MapClaims) { delete(c, "exp") }, false},
-		{"missing subject", func(c jwt.MapClaims) { delete(c, "sub") }, false},
-		{"ID token", func(c jwt.MapClaims) { delete(c, "uid"); delete(c, "scope") }, false},
-		{"delegated token", func(c jwt.MapClaims) { c["act"] = map[string]string{"sub": "other"} }, false},
+		{"access token", func(*jwt.Token, jwt.MapClaims) {}, true},
+		{"wrong issuer", func(_ *jwt.Token, c jwt.MapClaims) { c["iss"] = issuer + "other" }, false},
+		{"wrong audience", func(_ *jwt.Token, c jwt.MapClaims) { c["aud"] = "desktop" }, false},
+		{"wrong client", func(_ *jwt.Token, c jwt.MapClaims) { c["client_id"] = "other" }, false},
+		{"expired", func(_ *jwt.Token, c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Minute).Unix() }, false},
+		{"missing expiration", func(_ *jwt.Token, c jwt.MapClaims) { delete(c, "exp") }, false},
+		{"missing issued at", func(_ *jwt.Token, c jwt.MapClaims) { delete(c, "iat") }, false},
+		{"missing token ID", func(_ *jwt.Token, c jwt.MapClaims) { delete(c, "jti") }, false},
+		{"missing subject", func(_ *jwt.Token, c jwt.MapClaims) { delete(c, "sub") }, false},
+		{"missing openid", func(_ *jwt.Token, c jwt.MapClaims) { c["scp"] = []string{"profile"} }, false},
+		{"RFC 9068 scope", func(_ *jwt.Token, c jwt.MapClaims) { delete(c, "scp"); c["scope"] = "openid profile" }, true},
+		{"ID token type", func(token *jwt.Token, _ jwt.MapClaims) { token.Header["typ"] = "JWT" }, false},
+		{"delegated token", func(_ *jwt.Token, c jwt.MapClaims) { c["act"] = map[string]string{"sub": "other"} }, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			claims := jwt.MapClaims{"iss": issuer, "aud": "desktop", "sub": "1", "exp": time.Now().Add(time.Minute).Unix(),
-				"uid": "access-id", "azp": "desktop", "scope": "openid profile"}
-			test.change(claims)
+			claims := jwt.MapClaims{"iss": issuer, "aud": []string{"kai-api"}, "sub": "1", "exp": time.Now().Add(time.Minute).Unix(),
+				"iat": time.Now().Unix(), "jti": "access-id", "client_id": "desktop", "scp": []string{"openid", "profile"}}
 			token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 			token.Header["kid"] = "signing-key"
+			token.Header["typ"] = "at+jwt"
+			test.change(token, claims)
 			raw, err := token.SignedString(key)
 			if err != nil {
 				t.Fatal(err)

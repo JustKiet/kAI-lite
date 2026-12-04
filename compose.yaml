@@ -1,25 +1,9 @@
-x-authentik: &authentik
-  image: ghcr.io/goauthentik/server:2026.8.7
-  restart: unless-stopped
-  depends_on:
-    postgres:
-      condition: service_healthy
-  environment: &authentik-env
-    AUTHENTIK_SECRET_KEY: ${AUTHENTIK_SECRET_KEY:?Set AUTHENTIK_SECRET_KEY}
-    AUTHENTIK_POSTGRESQL__HOST: postgres
-    AUTHENTIK_POSTGRESQL__NAME: authentik
-    AUTHENTIK_POSTGRESQL__USER: authentik
-    AUTHENTIK_POSTGRESQL__PASSWORD: ${AUTHENTIK_DB_PASSWORD:?Set AUTHENTIK_DB_PASSWORD}
-  volumes:
-    - authentik-data:/data
-
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
-      AUTHENTIK_DB_PASSWORD: ${AUTHENTIK_DB_PASSWORD:?Set AUTHENTIK_DB_PASSWORD}
       IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD}
     volumes:
       - pg-data:/var/lib/postgresql/data
@@ -30,20 +14,31 @@ services:
       timeout: 3s
       retries: 20
 
-  authentik:
-    <<: *authentik
-    command: server
+  authelia:
+    image: ghcr.io/authelia/authelia:4.39.28
+    restart: unless-stopped
     ports:
-      - "127.0.0.1:${AUTHENTIK_PORT:-9000}:9000"
-
-  authentik-worker:
-    <<: *authentik
-    command: worker
+      - "127.0.0.1:${AUTHELIA_PORT:-9000}:${AUTHELIA_PORT:-9000}"
+    networks:
+      default:
+        aliases:
+          - ${AUTHELIA_HOST:-auth.kai.test}
     environment:
-      <<: *authentik-env
-      AUTHENTIK_BOOTSTRAP_PASSWORD: ${AUTHENTIK_BOOTSTRAP_PASSWORD:-}
-      AUTHENTIK_BOOTSTRAP_EMAIL: ${AUTHENTIK_BOOTSTRAP_EMAIL:-}
-      AUTHENTIK_BOOTSTRAP_TOKEN: ${AUTHENTIK_BOOTSTRAP_TOKEN:-}
+      X_AUTHELIA_CONFIG: /config/configuration.yml
+      X_AUTHELIA_CONFIG_FILTERS: template
+      KAI_AUTHELIA_HOST: ${AUTHELIA_HOST:-auth.kai.test}
+      KAI_AUTHELIA_PORT: ${AUTHELIA_PORT:-9000}
+      OIDC_ISSUER: &oidc-issuer ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
+      OIDC_CLIENT_ID: &oidc-client-id ${OIDC_CLIENT_ID:-kai-desktop}
+      OIDC_AUDIENCE: &oidc-audience ${OIDC_AUDIENCE:-kai-api}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-http://127.0.0.1:1420/callback}
+      AUTHELIA_SESSION_SECRET: ${AUTHELIA_SESSION_SECRET:?Set AUTHELIA_SESSION_SECRET}
+      AUTHELIA_STORAGE_ENCRYPTION_KEY: ${AUTHELIA_STORAGE_ENCRYPTION_KEY:?Set AUTHELIA_STORAGE_ENCRYPTION_KEY}
+      AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET: ${AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET:?Set AUTHELIA_IDENTITY_PROVIDERS_OIDC_HMAC_SECRET}
+    volumes:
+      - ./infra/identity/authelia/configuration.yml:/config/configuration.yml:ro
+      - ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}:/config/local:ro
+      - authelia-data:/data
 
   svc-identity:
     build:
@@ -55,11 +50,11 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://identity:${IDENTITY_DB_PASSWORD:?Set IDENTITY_DB_PASSWORD}@postgres:5432/identity?sslmode=disable
-      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-http://localhost:9000/application/o/kai-desktop/}
-      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-kai-desktop}
-      AUTHENTIK_JWKS_URL: ${AUTHENTIK_JWKS_URL:-http://authentik:9000/application/o/kai-desktop/jwks/}
-      AUTHENTIK_API_URL: ${AUTHENTIK_API_URL:-http://authentik:9000}
-      AUTHENTIK_API_TOKEN: ${AUTHENTIK_API_TOKEN:-}
+      OIDC_ISSUER: *oidc-issuer
+      OIDC_CLIENT_ID: *oidc-client-id
+      OIDC_AUDIENCE: *oidc-audience
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SSL_CERT_DIR: /etc/ssl/kai
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
       INITIAL_ORG_NAME: ${INITIAL_ORG_NAME:-Kai}
       INITIAL_ORG_SLUG: ${INITIAL_ORG_SLUG:-kai}
@@ -68,7 +63,14 @@ services:
       CONSENT_VERSION: ${CONSENT_VERSION:-v1}
     ports:
       - "127.0.0.1:${IDENTITY_PORT:-8003}:8003"
+    volumes:
+      - type: bind
+        source: ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}/ca.crt
+        target: /etc/ssl/kai/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
 
 volumes:
   pg-data:
-  authentik-data:
+  authelia-data:

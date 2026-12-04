@@ -38,9 +38,11 @@ services:
         condition: service_started
     environment:
       DATABASE_URL: postgres://agent:${AGENT_DB_PASSWORD:?Set AGENT_DB_PASSWORD}@postgres:5432/agent?sslmode=disable
-      AUTHENTIK_ISSUER: ${AUTHENTIK_ISSUER:-http://localhost:9000/application/o/kai-desktop/}
-      AUTHENTIK_CLIENT_ID: ${AUTHENTIK_CLIENT_ID:-kai-desktop}
-      AUTHENTIK_JWKS_URL: ${AUTHENTIK_JWKS_URL:-http://authentik:9000/application/o/kai-desktop/jwks/}
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-kai-desktop}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-kai-api}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SSL_CERT_DIR: /etc/ssl/kai
       IDENTITY_SERVICE_URL: http://svc-identity:8003
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
       S3_ENDPOINT: http://seaweedfs:8333
@@ -66,6 +68,13 @@ services:
       BUILTIN_CALENDAR_MCP_URL: ${BUILTIN_CALENDAR_MCP_URL:-}
     ports:
       - "127.0.0.1:${AGENT_PORT:-8002}:8002"
+    volumes:
+      - type: bind
+        source: ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}/ca.crt
+        target: /etc/ssl/kai/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
 
 volumes:
   agent-seaweed-data:

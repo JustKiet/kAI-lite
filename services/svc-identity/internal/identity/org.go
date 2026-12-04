@@ -252,30 +252,7 @@ func (s *server) setMemberStatus(active bool) handler {
 			return response{}, err
 		}
 		s.auditOrg(r, p.UserID, "")
-		s.reconcileMemberAccount(ctx, id)
 		return result, nil
-	}
-}
-
-func (s *server) reconcileMemberAccount(request context.Context, id string) {
-	if s.config.Accounts == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(request), 6*time.Second)
-	defer cancel()
-	tx, err := s.membershipTx(ctx)
-	if err == nil {
-		defer tx.Rollback()
-		var subject string
-		var active bool
-		err = tx.QueryRowContext(ctx, `SELECT u.subject,m.status='active' FROM users u JOIN org_memberships m ON m.user_id=u.id
-			WHERE u.id=$1`, id).Scan(&subject, &active)
-		if err == nil {
-			err = s.config.Accounts.setEnabled(ctx, subject, active)
-		}
-	}
-	if err != nil {
-		s.log.Warn("Authentik account state update failed", "user_id", id, "error", err)
 	}
 }
 

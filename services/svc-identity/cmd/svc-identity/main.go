@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -27,9 +26,9 @@ func main() {
 
 func run(logger *slog.Logger) error {
 	gin.SetMode(gin.ReleaseMode)
-	issuer := os.Getenv("AUTHENTIK_ISSUER")
+	issuer := os.Getenv("OIDC_ISSUER")
 	signingKey := os.Getenv("INTERNAL_SIGNING_KEY")
-	tokens, err := auth.NewTokenValidator(issuer, os.Getenv("AUTHENTIK_CLIENT_ID"), os.Getenv("AUTHENTIK_JWKS_URL"))
+	tokens, err := auth.NewTokenValidator(issuer, os.Getenv("OIDC_CLIENT_ID"), os.Getenv("OIDC_AUDIENCE"), os.Getenv("OIDC_JWKS_URL"))
 	if err != nil {
 		return err
 	}
@@ -44,17 +43,6 @@ func run(logger *slog.Logger) error {
 	}
 	if len(config.ConsentVersion) > 16 {
 		return errors.New("CONSENT_VERSION must be at most 16 characters")
-	}
-	if token := os.Getenv("AUTHENTIK_API_TOKEN"); token != "" {
-		base := os.Getenv("AUTHENTIK_API_URL")
-		if base == "" {
-			issuerURL, _ := url.Parse(issuer)
-			base = issuerURL.Scheme + "://" + issuerURL.Host
-		}
-		config.Accounts, err = identity.NewAccounts(base, issuer, token)
-		if err != nil {
-			return err
-		}
 	}
 	bootstrap := identity.Bootstrap{
 		Issuer: issuer, Name: os.Getenv("INITIAL_ORG_NAME"),

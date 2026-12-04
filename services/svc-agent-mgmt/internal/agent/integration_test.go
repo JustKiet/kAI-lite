@@ -410,13 +410,15 @@ func testTokenValidator(t *testing.T, subject string) (*auth.TokenValidator, str
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
 	}))
 	t.Cleanup(jwks.Close)
-	validator, err := auth.NewTokenValidator(jwks.URL, "test-client", jwks.URL)
+	const issuer = "https://auth.kai.test:9000"
+	validator, err := auth.NewTokenValidator(issuer, "test-client", "kai-api", jwks.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"sub": subject, "iss": jwks.URL, "aud": "test-client",
-		"exp": time.Now().Add(time.Minute).Unix(), "uid": "fixture", "azp": "test-client", "scope": "openid"})
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"sub": subject, "iss": issuer, "aud": []string{"kai-api"},
+		"iat": time.Now().Unix(), "exp": time.Now().Add(time.Minute).Unix(), "jti": "fixture", "client_id": "test-client", "scp": []string{"openid"}})
 	token.Header["kid"] = "test"
+	token.Header["typ"] = "at+jwt"
 	encoded, err := token.SignedString(key)
 	if err != nil {
 		t.Fatal(err)

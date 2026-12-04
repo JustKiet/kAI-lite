@@ -4,7 +4,7 @@
 
 ## Local setup
 
-1. Complete [Identity setup](identity.md) so the desktop client can sign in through Authentik.
+1. Complete [Identity setup](identity.md) so the desktop client can sign in through Authelia.
 2. Fill the Agent Service section of `.env.example` in your local `.env`. Generate independent values for `AGENT_DB_PASSWORD`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` with `openssl rand -hex 32`. Generate `MCP_ENCRYPTION_KEY` with `openssl rand -base64 32 | tr '+/' '-_'`.
 3. Start the stack from the repository root.
 
@@ -28,7 +28,7 @@ The Compose overlay creates a dedicated `agent` database and role on the identit
 | `MCP_INTERNAL_HOST_ALLOWLIST` | Comma-separated hostnames trusted for private network connections and plain HTTP. External connector registration, probe, and OAuth discovery use the outbound URL policy. |
 | `EXA_API_KEY`, `BUILTIN_EXA_MCP_URL`, `BUILTIN_DOCUMENTS_MCP_URL`, `BUILTIN_CALENDAR_MCP_URL` | Optional built-in MCP connectors. An Exa key enables the local `/mcp/exa` tool. Documents and Calendar use the configured services. |
 
-The desktop API uses an Authentik access token and Identity's principal resolver. A migrated worker should set `AGENT_SERVICE_URL` to the Agent Service's reachable address and send a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` and `/mcp/exa` on the service network when configuring a gateway. OAuth callbacks and the client metadata document are public routes.
+The desktop API uses an Authelia access token and Identity's principal resolver. A migrated worker should set `AGENT_SERVICE_URL` to the Agent Service's reachable address and send a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` and `/mcp/exa` on the service network when configuring a gateway. OAuth callbacks and the client metadata document are public routes.
 
 Agent and skill visibility is fixed at creation. The management lists include hidden resources the caller may edit. The default lists follow workspace membership. A skill or connector linked by an agent manager is available through that agent to authorized runners. Connector credentials stay with the user who supplied them. If a connector's URL, authentication type, or credential header changes, users reconnect to the new configuration.
 

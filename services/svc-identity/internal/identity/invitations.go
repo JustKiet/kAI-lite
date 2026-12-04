@@ -1,7 +1,6 @@
 package identity
 
 import (
-	"context"
 	"net/http"
 	"regexp"
 	"slices"
@@ -42,7 +41,7 @@ func (s *server) invitations(r *http.Request, q queries, p auth.Principal) (resp
 	for _, row := range rows {
 		data = append(data, invitationBody(row))
 	}
-	return ok(object{"invitations": data, "account_creation": s.config.Accounts != nil}), nil
+	return ok(object{"invitations": data, "account_creation": false}), nil
 }
 
 var emailPattern = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
@@ -72,8 +71,8 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 		utf8.RuneCountInString(body.FirstName) > 100 || utf8.RuneCountInString(body.LastName) > 100 {
 		return response{}, invalid("Invalid invitation email, role, group list or name")
 	}
-	if body.CreateAccount && s.config.Accounts == nil {
-		return response{}, bad("Authentik account creation is unavailable. Invite an existing account instead.")
+	if body.CreateAccount {
+		return response{}, bad("Create the sign-in account in Authelia, then invite its email address.")
 	}
 
 	slices.Sort(body.GroupIDs)
@@ -97,76 +96,25 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 		return response{}, bad("This email already belongs to an organization member or pending invitation")
 	}
 
-	var subject, setupLink string
 	id := newID()
-	committed := false
-	// Only compensate accounts created by this request. Confirm the invitation
-	// did not commit before deleting an account after an ambiguous SQL failure.
-	defer func() {
-		if !committed && subject != "" {
-			tx.Rollback()
-			s.cleanupInvitationAccount(ctx, id, subject)
-		}
-	}()
-	if body.CreateAccount {
-		existing, err := s.config.Accounts.existing(ctx, email)
-		if err != nil {
-			return response{}, s.accountError(err)
-		}
-		if !existing {
-			name := strings.TrimSpace(strings.TrimSpace(body.FirstName) + " " + strings.TrimSpace(body.LastName))
-			subject, err = s.config.Accounts.create(ctx, email, name)
-			if err != nil {
-				return response{}, s.accountError(err)
-			}
-			setupLink, err = s.config.Accounts.setupLink(ctx, subject)
-			if err != nil {
-				return response{}, s.accountError(err)
-			}
-		}
-	}
-	create := q.ent.Invitation.Create().
+	row, err := q.ent.Invitation.Create().
 		SetID(id).
 		SetOrganizationID(*p.OrganizationID).
 		SetEmail(email).
 		SetRole(body.Role).
 		SetGroupIds(pq.StringArray(body.GroupIDs)).
-		SetInvitedBy(p.UserID)
-	if subject != "" {
-		create.SetAccountSubject(subject)
-	}
-	row, err := create.Save(ctx)
+		SetInvitedBy(p.UserID).
+		Save(ctx)
 	if err != nil {
 		return response{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return response{}, err
 	}
-	committed = true
 	s.auditOrg(r, p.UserID, id)
 	result := invitationBody(row)
 	result["temporary_password"], result["account_setup_url"] = nil, nil
-	if setupLink != "" {
-		result["account_setup_url"] = setupLink
-	}
 	return created(result), nil
-}
-
-func (s *server) accountError(err error) error {
-	s.log.Warn("Authentik invitation account operation failed", "error", err)
-	return httpError{502, "Authentik account operation failed"}
-}
-
-func (s *server) cleanupInvitationAccount(request context.Context, id, subject string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(request), 6*time.Second)
-	defer cancel()
-	exists, err := s.read.ent.Invitation.Query().Where(invitation.IDEQ(id)).Exist(ctx)
-	if err == nil && !exists {
-		err = s.config.Accounts.call(ctx, http.MethodDelete, usersAPI+subject+"/", nil, nil)
-	}
-	if err != nil {
-		s.log.Warn("Authentik invitation account cleanup failed", "account_id", subject, "error", err)
-	}
 }
 
 func (s *server) revokeInvitation(r *http.Request) (response, error) {
@@ -193,12 +141,5 @@ func (s *server) revokeInvitation(r *http.Request) (response, error) {
 		return response{}, err
 	}
 	s.auditOrg(r, p.UserID, id)
-	if subject := row.AccountSubject; subject != nil && s.config.Accounts != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := s.config.Accounts.setEnabled(ctx, *subject, false); err != nil {
-			s.log.Warn("could not disable revoked invitation account", "invitation_id", id, "error", err)
-		}
-	}
 	return noContent(), nil
 }

@@ -62,13 +62,13 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 		}}})
 	}))
 	defer jwks.Close()
-	issuer := jwks.URL + "/application/o/kai-desktop/"
+	issuer := "https://auth.kai.test:9000"
 	db, err := Open(t.Context(), databaseURL.String(), Bootstrap{Issuer: issuer, Name: "Kai", Slug: "kai", Groups: "Engineering, Product"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	tokens, err := auth.NewTokenValidator(issuer, "desktop", jwks.URL)
+	tokens, err := auth.NewTokenValidator(issuer, "desktop", "kai-api", jwks.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +80,13 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	token := func(user, email string, verified bool, groups ...string) string {
 		t.Helper()
-		claims := jwt.MapClaims{"iss": issuer, "aud": "desktop", "azp": "desktop", "uid": "test-access-id", "scope": "openid profile",
+		claims := jwt.MapClaims{"iss": issuer, "aud": []string{"kai-api"}, "client_id": "desktop", "jti": "test-access-id",
+			"scp": []string{"openid", "profile", "email", "groups"},
 			"sub": user, "preferred_username": user, "email": email, "email_verified": verified, "groups": groups, "name": "Seed Name",
-			"exp": time.Now().Add(time.Hour).Unix()}
+			"iat": time.Now().Unix(), "exp": time.Now().Add(time.Hour).Unix()}
 		raw := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 		raw.Header["kid"] = "test"
+		raw.Header["typ"] = "at+jwt"
 		signed, err := raw.SignedString(key)
 		if err != nil {
 			t.Fatal(err)
@@ -163,7 +165,11 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 	if err := db.QueryRow("SELECT id FROM groups WHERE name='Engineering'").Scan(&groupID); err != nil {
 		t.Fatal(err)
 	}
+	call("POST", "/org/invitations", admin, "", `{"email":"member@example.test","create_account":true}`, 400)
 	invite := call("POST", "/org/invitations", admin, "", `{"email":"member@example.test","group_ids":["`+groupID+`"]}`, 201)
+	if invite["account_created"] != false || invite["account_setup_url"] != nil {
+		t.Fatalf("unexpected account provisioning fields: %v", invite)
+	}
 	memberID := id(call("POST", "/me/sync", member, "", "", 200), "id")
 	call("DELETE", "/org/invitations/"+id(invite, "id"), admin, "", "", 400)
 	call("GET", "/org/invitations?include_closed=true", admin, "", "", 200)

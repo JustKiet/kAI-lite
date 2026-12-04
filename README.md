@@ -1,8 +1,8 @@
 # kAI Desktop
 
-A lightweight reimplementation of the kAI platform. `svc-identity` uses Authentik for sign-in and owns user access and consent. `svc-agent-mgmt` manages agents, skills, and MCP connectors.
+A lightweight reimplementation of the kAI platform. `svc-identity` uses Authelia for sign-in and owns user access and consent. `svc-agent-mgmt` manages agents, skills, and MCP connectors.
 
-- [Run the identity stack and configure Authentik](docs/identity.md)
+- [Run the identity stack and configure Authelia](docs/identity.md)
 - [Run the Agent Service with SeaweedFS](docs/agent.md)
 - [Services](services/README.md)
 - [Shared Go platform auth library](libs/platform-auth)

@@ -1,0 +1,58 @@
+server:
+  address: {{ printf "tcp://0.0.0.0:%s/" (env "KAI_AUTHELIA_PORT") | quote }}
+  tls:
+    certificate: /config/local/tls.crt
+    key: /config/local/tls.key
+
+authentication_backend:
+  password_reset:
+    disable: true
+  file:
+    path: /config/local/users.yml
+    watch: true
+
+access_control:
+  default_policy: two_factor
+
+session:
+  cookies:
+    - domain: {{ env "KAI_AUTHELIA_HOST" | quote }}
+      authelia_url: {{ env "OIDC_ISSUER" | quote }}
+
+storage:
+  local:
+    path: /data/db.sqlite3
+
+notifier:
+  filesystem:
+    filename: /data/notification.txt
+
+identity_providers:
+  oidc:
+    jwks:
+      - algorithm: RS256
+        use: sig
+        key: {{ secret "/config/local/oidc.key" | mindent 10 "|" | msquote }}
+    lifespans:
+      access_token: 5m
+    claims_policies:
+      kai:
+        access_token: [preferred_username, name, email, email_verified, groups]
+    clients:
+      - client_id: {{ env "OIDC_CLIENT_ID" | quote }}
+        client_name: kAI Desktop
+        public: true
+        authorization_policy: one_factor
+        claims_policy: kai
+        require_pkce: true
+        pkce_challenge_method: S256
+        redirect_uris:
+          - {{ env "OIDC_REDIRECT_URI" | quote }}
+        scopes: [openid, profile, email, groups, offline_access]
+        audience:
+          - {{ env "OIDC_AUDIENCE" | quote }}
+        requested_audience_mode: implicit
+        grant_types: [authorization_code, refresh_token]
+        response_types: [code]
+        access_token_signed_response_alg: RS256
+        token_endpoint_auth_method: none

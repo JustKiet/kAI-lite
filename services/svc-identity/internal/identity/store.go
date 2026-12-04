@@ -76,7 +76,7 @@ var slugPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 func Open(ctx context.Context, databaseURL string, config Bootstrap) (*sql.DB, error) {
 	if databaseURL == "" || config.Issuer == "" {
-		return nil, errors.New("DATABASE_URL and AUTHENTIK_ISSUER are required")
+		return nil, errors.New("DATABASE_URL and OIDC_ISSUER are required")
 	}
 	if config.Name != "" || config.Slug != "" {
 		if !validName(config.Name) || !slugPattern.MatchString(config.Slug) || len(config.Slug) > 100 {
@@ -133,7 +133,7 @@ func initialize(ctx context.Context, db *sql.DB, config Bootstrap) error {
 		return err
 	}
 	if issuer != config.Issuer {
-		return errors.New("AUTHENTIK_ISSUER differs from the issuer associated with this database")
+		return errors.New("OIDC_ISSUER differs from the issuer associated with this database")
 	}
 	if config.Name != "" {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO organizations (id,name,slug) VALUES ($1,$2,$3)

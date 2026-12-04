@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-// TokenClaims contains the user and workspace attributes signed by Authentik.
+// TokenClaims contains the user and workspace attributes in the OIDC access token.
 type TokenClaims struct {
 	jwt.RegisteredClaims
 	Username      string   `json:"preferred_username"`
@@ -27,14 +28,14 @@ type TokenClaims struct {
 	Name          string   `json:"name"`
 	Groups        []string `json:"groups"`
 	Scope         string   `json:"scope"`
-	Authorized    string   `json:"azp"`
-	AccessID      string   `json:"uid"`
+	Scopes        []string `json:"scp"`
+	ClientID      string   `json:"client_id"`
 	Actor         any      `json:"act"`
 }
 
 type TokenValidator struct {
 	parser   *jwt.Parser
-	audience string
+	clientID string
 	jwksURL  string
 	client   *http.Client
 
@@ -51,20 +52,21 @@ func validHTTPURL(raw string) bool {
 		u.User == nil && u.RawQuery == "" && u.Fragment == ""
 }
 
-// NewTokenValidator validates tokens from an Authentik application. An explicit
-// JWKS URL allows a private backchannel while the public issuer stays exact.
-func NewTokenValidator(issuer, audience, jwksURL string) (*TokenValidator, error) {
-	if !validHTTPURL(issuer) || strings.TrimSpace(audience) == "" {
-		return nil, errors.New("an Authentik issuer URL and client ID are required")
+// NewTokenValidator validates Authelia's RFC 9068 user access tokens.
+// An explicit JWKS URL allows a private backchannel while the issuer stays exact.
+func NewTokenValidator(issuer, clientID, audience, jwksURL string) (*TokenValidator, error) {
+	if !validHTTPURL(issuer) || !strings.HasPrefix(issuer, "https://") ||
+		strings.TrimSpace(clientID) == "" || strings.TrimSpace(audience) == "" {
+		return nil, errors.New("OIDC_ISSUER (HTTPS), OIDC_CLIENT_ID and OIDC_AUDIENCE are required")
 	}
 	if jwksURL == "" {
-		jwksURL = strings.TrimRight(issuer, "/") + "/jwks/"
+		jwksURL = strings.TrimRight(issuer, "/") + "/jwks.json"
 	}
 	if !validHTTPURL(jwksURL) {
-		return nil, errors.New("invalid Authentik JWKS URL")
+		return nil, errors.New("invalid OIDC_JWKS_URL")
 	}
 	return &TokenValidator{
-		audience: audience, jwksURL: jwksURL, client: serviceHTTPClient(),
+		clientID: clientID, jwksURL: jwksURL, client: serviceHTTPClient(),
 		parser: jwt.NewParser(jwt.WithValidMethods([]string{"RS256"}), jwt.WithIssuer(issuer),
 			jwt.WithAudience(audience), jwt.WithExpirationRequired(), jwt.WithIssuedAt()),
 	}, nil
@@ -76,6 +78,10 @@ func (v *TokenValidator) Validate(ctx context.Context, raw string) (TokenClaims,
 		return claims, errors.New("access token is too large")
 	}
 	_, err := v.parser.ParseWithClaims(raw, &claims, func(token *jwt.Token) (any, error) {
+		typ, _ := token.Header["typ"].(string)
+		if !strings.EqualFold(typ, "at+jwt") && !strings.EqualFold(typ, "application/at+jwt") {
+			return nil, errors.New("expected a JWT access token")
+		}
 		kid, _ := token.Header["kid"].(string)
 		if kid == "" {
 			return nil, errors.New("signing key ID is required")
@@ -85,22 +91,13 @@ func (v *TokenValidator) Validate(ctx context.Context, raw string) (TokenClaims,
 	if err != nil {
 		return TokenClaims{}, err
 	}
-	// Authentik adds uid, azp and scope to access tokens. ID tokens can share
-	// the signature and audience, so validate the access-token claims as well.
-	if strings.TrimSpace(claims.Subject) == "" || claims.AccessID == "" ||
-		claims.Authorized != v.audience || !hasScope(claims.Scope, "openid") || claims.Actor != nil {
-		return TokenClaims{}, errors.New("expected an Authentik user access token")
+	// Authelia emits an scp array. RFC 9068 also defines a scope string.
+	openID := slices.Contains(claims.Scopes, "openid") || slices.Contains(strings.Fields(claims.Scope), "openid")
+	if strings.TrimSpace(claims.Subject) == "" || claims.ID == "" || claims.IssuedAt == nil ||
+		claims.ClientID != v.clientID || !openID || claims.Actor != nil {
+		return TokenClaims{}, errors.New("expected an OIDC user access token")
 	}
 	return claims, nil
-}
-
-func hasScope(scopes, wanted string) bool {
-	for _, scope := range strings.Fields(scopes) {
-		if scope == wanted {
-			return true
-		}
-	}
-	return false
 }
 
 func (v *TokenValidator) cachedKey(kid string) *rsa.PublicKey {
