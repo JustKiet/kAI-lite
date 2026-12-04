@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/organization"
 	"github.com/lib/pq"
 )
 
@@ -41,11 +43,10 @@ func (s *server) sync(r *http.Request) (response, error) {
 		return response{}, err
 	}
 
-	var orgID string
-	err = tx.QueryRowContext(ctx, "SELECT id FROM organizations").Scan(&orgID)
+	orgID, err := tx.queries.ent.Organization.Query().Where(organization.SingletonEQ(true)).OnlyID(ctx)
 	if err == nil {
-		err = s.syncMembership(ctx, tx, userID, orgID, claims)
-	} else if errors.Is(err, sql.ErrNoRows) {
+		err = s.syncMembership(ctx, tx.queries, userID, orgID, claims)
+	} else if orm.IsNotFound(err) {
 		err = nil
 	}
 	if err != nil {
@@ -55,14 +56,14 @@ func (s *server) sync(r *http.Request) (response, error) {
 	if err != nil {
 		return response{}, err
 	}
-	result, err := s.me(r, tx, auth.Principal{PrincipalRecord: p})
+	result, err := s.me(r, tx.queries, auth.Principal{PrincipalRecord: p})
 	if err != nil {
 		return response{}, err
 	}
 	return result, tx.Commit()
 }
 
-func (s *server) syncMembership(ctx context.Context, tx *sql.Tx, userID, orgID string, claims auth.TokenClaims) error {
+func (s *server) syncMembership(ctx context.Context, tx queries, userID, orgID string, claims auth.TokenClaims) error {
 	role := auth.Member
 	groups := make([]string, 0, len(claims.Groups))
 	for _, raw := range claims.Groups {
@@ -143,14 +144,16 @@ func (s *server) me(r *http.Request, q queries, p auth.Principal) (response, err
 		"id": p.UserID, "username": p.Username, "email": p.Email, "organization_id": p.OrganizationID,
 		"org_role": p.OrgRole, "group_memberships": p.Groups,
 	}
-	var fullName, birthDate *string
-	var createdAt time.Time
-	err := q.QueryRowContext(r.Context(), `SELECT full_name,to_char(date_of_birth,'YYYY-MM-DD'),created_at
-		FROM users WHERE id=$1`, p.UserID).Scan(&fullName, &birthDate, &createdAt)
+	profile, err := q.ent.User.Get(r.Context(), p.UserID)
 	if err != nil {
 		return response{}, err
 	}
-	body["full_name"], body["date_of_birth"], body["created_at"] = fullName, birthDate, createdAt
+	var birthDate *string
+	if profile.DateOfBirth != nil {
+		date := profile.DateOfBirth.Format(time.DateOnly)
+		birthDate = &date
+	}
+	body["full_name"], body["date_of_birth"], body["created_at"] = profile.FullName, birthDate, profile.CreatedAt
 	settings, err := getSettings(r.Context(), q, p.UserID)
 	body["settings"] = settings
 	return ok(body), err
@@ -167,17 +170,25 @@ func (s *server) updateMe(r *http.Request, q queries, p auth.Principal) (respons
 	if body.FullName != nil && utf8.RuneCountInString(*body.FullName) > 255 {
 		return response{}, invalid("full_name must be at most 255 characters")
 	}
+	update := q.ent.User.UpdateOneID(p.UserID)
+	if name := body.FullName; name != nil {
+		if *name == "" {
+			update.ClearFullName()
+		} else {
+			update.SetFullName(*name)
+		}
+	}
 	if body.DateOfBirth != nil {
 		date, err := time.Parse(time.DateOnly, *body.DateOfBirth)
 		if err != nil || date.Year() == 0 {
 			return response{}, invalid("date_of_birth must be a calendar date (YYYY-MM-DD)")
 		}
+		update.SetDateOfBirth(date)
 	}
-	_, err := q.ExecContext(r.Context(), `UPDATE users SET full_name=CASE WHEN $2::text IS NULL THEN full_name ELSE NULLIF($2,'') END,
-		date_of_birth=COALESCE($3,date_of_birth) WHERE id=$1`,
-		p.UserID, body.FullName, body.DateOfBirth)
-	if err != nil {
-		return response{}, err
+	if body.FullName != nil || body.DateOfBirth != nil {
+		if err := update.Exec(r.Context()); err != nil {
+			return response{}, err
+		}
 	}
 	return s.me(r, q, p)
 }

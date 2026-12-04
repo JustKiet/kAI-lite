@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net"
 	"net/http"
 	"regexp"
@@ -15,6 +14,9 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
+	prefrow "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/preferences"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/usersettings"
 )
 
 type optional[T any] struct {
@@ -35,20 +37,29 @@ func (o optional[T]) apply(existing **T) {
 
 type settings struct {
 	Locale    *string `json:"locale"`
-	WeekStart *int    `json:"week_start"`
+	WeekStart *int32  `json:"week_start"`
 	HourCycle *string `json:"hour_cycle"`
 }
 
 var localePattern = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$`)
 
 func getSettings(ctx context.Context, q queries, userID string) (settings, error) {
-	var data settings
-	err := q.QueryRowContext(ctx, "SELECT locale,week_start,hour_cycle FROM user_settings WHERE user_id=$1", userID).
-		Scan(&data.Locale, &data.WeekStart, &data.HourCycle)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
+	row, err := q.ent.UserSettings.Get(ctx, userID)
+	if orm.IsNotFound(err) {
+		return settings{}, nil
 	}
-	return data, err
+	if err != nil {
+		return settings{}, err
+	}
+	return settings{row.Locale, row.WeekStart, row.HourCycle}, nil
+}
+
+func setOrClear[T, B any](value *T, set func(T) B, clear func() B) {
+	if value == nil {
+		clear()
+	} else {
+		set(*value)
+	}
 }
 
 func (s *server) settings(r *http.Request, q queries, p auth.Principal) (response, error) {
@@ -59,7 +70,7 @@ func (s *server) settings(r *http.Request, q queries, p auth.Principal) (respons
 func (s *server) updateSettings(r *http.Request, q queries, p auth.Principal) (response, error) {
 	var body struct {
 		Locale    optional[string] `json:"locale"`
-		WeekStart optional[int]    `json:"week_start"`
+		WeekStart optional[int32]  `json:"week_start"`
 		HourCycle optional[string] `json:"hour_cycle"`
 	}
 	if err := decode(r, &body, true); err != nil {
@@ -81,9 +92,18 @@ func (s *server) updateSettings(r *http.Request, q queries, p auth.Principal) (r
 	body.Locale.apply(&data.Locale)
 	body.WeekStart.apply(&data.WeekStart)
 	body.HourCycle.apply(&data.HourCycle)
-	_, err = q.ExecContext(r.Context(), `INSERT INTO user_settings (user_id,locale,week_start,hour_cycle) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (user_id) DO UPDATE SET locale=excluded.locale,week_start=excluded.week_start,hour_cycle=excluded.hour_cycle`,
-		p.UserID, data.Locale, data.WeekStart, data.HourCycle)
+	err = q.ent.UserSettings.Create().
+		SetID(p.UserID).
+		SetNillableLocale(data.Locale).
+		SetNillableWeekStart(data.WeekStart).
+		SetNillableHourCycle(data.HourCycle).
+		OnConflictColumns(usersettings.FieldID).
+		Update(func(upsert *orm.UserSettingsUpsert) {
+			setOrClear(data.Locale, upsert.SetLocale, upsert.ClearLocale)
+			setOrClear(data.WeekStart, upsert.SetWeekStart, upsert.ClearWeekStart)
+			setOrClear(data.HourCycle, upsert.SetHourCycle, upsert.ClearHourCycle)
+		}).
+		Exec(r.Context())
 	return ok(data), err
 }
 
@@ -158,20 +178,16 @@ func (value *location) filter(categories map[string]bool) {
 
 func (s *server) getPreferences(ctx context.Context, q queries, userID string) (preferences, error) {
 	data := preferences{CurrentConsentVersion: s.config.ConsentVersion, ConsentCategories: map[string]bool{}}
-	var raw []byte
-	err := q.QueryRowContext(ctx, `SELECT timezone,country,region,city,consent_version,consent_granted_at,
-		consent_categories,data_source FROM preferences WHERE user_id=$1`, userID).
-		Scan(&data.Timezone, &data.Country, &data.Region, &data.City, &data.ConsentVersion,
-			&data.ConsentGrantedAt, &raw, &data.DataSource)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
+	row, err := q.ent.Preferences.Get(ctx, userID)
+	if orm.IsNotFound(err) {
 		return data, nil
-	case err != nil:
+	}
+	if err != nil {
 		return data, err
 	}
-	if err := json.Unmarshal(raw, &data.ConsentCategories); err != nil {
-		return data, err
-	}
+	data.Timezone, data.Country, data.Region, data.City = row.Timezone, row.Country, row.Region, row.City
+	data.ConsentVersion, data.ConsentGrantedAt = &row.ConsentVersion, &row.ConsentGrantedAt
+	data.ConsentCategories, data.DataSource = row.ConsentCategories, &row.DataSource
 	data.location.filter(data.ConsentCategories)
 	return data, nil
 }
@@ -185,7 +201,7 @@ func (s *server) userContext(r *http.Request) (response, error) {
 	// A single read snapshot keeps a concurrent deactivation, membership
 	// change or consent change from producing a mixed context.
 	ctx := r.Context()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.begin(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return response{}, err
 	}
@@ -194,7 +210,7 @@ func (s *server) userContext(r *http.Request) (response, error) {
 	if err != nil {
 		return response{}, err
 	}
-	data, err := s.getPreferences(ctx, tx, p.UserID)
+	data, err := s.getPreferences(ctx, tx.queries, p.UserID)
 	if err != nil {
 		return response{}, err
 	}
@@ -232,18 +248,28 @@ func (s *server) grantConsent(r *http.Request, q queries, p auth.Principal) (res
 	}
 	categories := map[string]bool{"timezone": body.Categories.Timezone, "location": body.Categories.Location}
 	values.filter(categories)
-	encoded, _ := json.Marshal(categories)
-	_, err := q.ExecContext(r.Context(), `INSERT INTO preferences
-		(user_id,timezone,country,region,city,consent_version,consent_categories,data_source)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (user_id) DO UPDATE
-		SET timezone=excluded.timezone,country=excluded.country,region=excluded.region,city=excluded.city,
-		consent_version=excluded.consent_version,consent_categories=excluded.consent_categories,
-		consent_granted_at=now(),data_source=excluded.data_source`,
-		p.UserID, values.Timezone, values.Country, values.Region, values.City, body.Version, string(encoded), body.DataSource)
+	err := q.ent.Preferences.Create().
+		SetID(p.UserID).
+		SetNillableTimezone(values.Timezone).
+		SetNillableCountry(values.Country).
+		SetNillableRegion(values.Region).
+		SetNillableCity(values.City).
+		SetConsentVersion(body.Version).
+		SetConsentCategories(categories).
+		SetDataSource(body.DataSource).
+		OnConflictColumns(prefrow.FieldID).
+		UpdateNewValues().
+		Update(func(upsert *orm.PreferencesUpsert) {
+			setOrClear(values.Timezone, upsert.SetTimezone, upsert.ClearTimezone)
+			setOrClear(values.Country, upsert.SetCountry, upsert.ClearCountry)
+			setOrClear(values.Region, upsert.SetRegion, upsert.ClearRegion)
+			setOrClear(values.City, upsert.SetCity, upsert.ClearCity)
+		}).
+		Exec(r.Context())
 	if err != nil {
 		return response{}, err
 	}
-	if err := s.logConsent(r, q, p.UserID, "grant", body.Version, string(encoded)); err != nil {
+	if err := s.logConsent(r, q, p.UserID, "grant", body.Version, categories); err != nil {
 		return response{}, err
 	}
 	return s.preferences(r, q, p)
@@ -265,19 +291,23 @@ func (s *server) updatePreferences(r *http.Request, q queries, p auth.Principal)
 		return response{}, err
 	}
 	data.location.filter(data.ConsentCategories)
-	_, err = q.ExecContext(r.Context(), "UPDATE preferences SET timezone=$2,country=$3,region=$4,city=$5 WHERE user_id=$1",
-		p.UserID, data.Timezone, data.Country, data.Region, data.City)
+	update := q.ent.Preferences.UpdateOneID(p.UserID)
+	setOrClear(data.Timezone, update.SetTimezone, update.ClearTimezone)
+	setOrClear(data.Country, update.SetCountry, update.ClearCountry)
+	setOrClear(data.Region, update.SetRegion, update.ClearRegion)
+	setOrClear(data.City, update.SetCity, update.ClearCity)
+	err = update.Exec(r.Context())
 	return ok(data), err
 }
 
 func (s *server) revokePreferences(r *http.Request, q queries, p auth.Principal) (response, error) {
-	if _, err := q.ExecContext(r.Context(), "DELETE FROM preferences WHERE user_id=$1", p.UserID); err != nil {
+	if err := q.ent.Preferences.DeleteOneID(p.UserID).Exec(r.Context()); err != nil && !orm.IsNotFound(err) {
 		return response{}, err
 	}
-	return noContent(), s.logConsent(r, q, p.UserID, "revoke", s.config.ConsentVersion, "{}")
+	return noContent(), s.logConsent(r, q, p.UserID, "revoke", s.config.ConsentVersion, map[string]bool{})
 }
 
-func (s *server) logConsent(r *http.Request, q queries, userID, action, version, categories string) error {
+func (s *server) logConsent(r *http.Request, q queries, userID, action, version string, categories map[string]bool) error {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	var ipHash *string
 	if host != "" && s.config.AuditKey != "" {
@@ -290,7 +320,14 @@ func (s *server) logConsent(r *http.Request, q queries, userID, action, version,
 	if len(agent) > 500 {
 		agent = agent[:500]
 	}
-	_, err := q.ExecContext(r.Context(), `INSERT INTO consent_log (user_id,action,version,categories,ip_hash,user_agent)
-		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''))`, userID, action, version, categories, ipHash, string(agent))
-	return err
+	create := q.ent.ConsentLog.Create().
+		SetUserID(userID).
+		SetAction(action).
+		SetVersion(version).
+		SetCategories(categories).
+		SetNillableIPHash(ipHash)
+	if len(agent) > 0 {
+		create.SetUserAgent(string(agent))
+	}
+	return create.Exec(r.Context())
 }

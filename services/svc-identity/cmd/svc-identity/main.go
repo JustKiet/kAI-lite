@@ -14,6 +14,7 @@ import (
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
 	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/identity"
+	"github.com/gin-gonic/gin"
 )
 
 func main() {
@@ -25,6 +26,7 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
+	gin.SetMode(gin.ReleaseMode)
 	issuer := os.Getenv("AUTHENTIK_ISSUER")
 	signingKey := os.Getenv("INTERNAL_SIGNING_KEY")
 	tokens, err := auth.NewTokenValidator(issuer, os.Getenv("AUTHENTIK_CLIENT_ID"), os.Getenv("AUTHENTIK_JWKS_URL"))

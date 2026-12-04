@@ -1,17 +1,20 @@
 package identity
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/user"
+	"github.com/gin-gonic/gin"
 	"github.com/lib/pq"
 )
 
@@ -57,42 +60,53 @@ func NewHandler(db *sql.DB, tokens *auth.TokenValidator, signer *auth.ServiceIde
 		config.ConsentVersion = "v1"
 	}
 	config.InitialAdminEmail = strings.ToLower(strings.TrimSpace(config.InitialAdminEmail))
-	s := &server{store{db}, auth.Authenticator{Tokens: tokens, Identity: signer, Resolver: principalResolver{db}}, config, logger}
-	mux := http.NewServeMux()
-	s.register(mux, "GET /health", s.health)
-	s.register(mux, "POST /me/sync", s.sync)
-	s.register(mux, "GET /me", s.user("", s.me))
-	s.register(mux, "PUT /me", s.mutation("", s.updateMe))
-	s.register(mux, "GET /me/scopes", s.user("", s.scopes))
-	s.register(mux, "GET /users/me/settings", s.user("", s.settings))
-	s.register(mux, "PATCH /users/me/settings", s.mutation("", s.updateSettings))
-	s.register(mux, "GET /users/me/preferences", s.user("", s.preferences))
-	s.register(mux, "PUT /users/me/preferences", s.mutation("", s.updatePreferences))
-	s.register(mux, "DELETE /users/me/preferences", s.mutation("", s.revokePreferences))
-	s.register(mux, "POST /users/me/consent", s.mutation("", s.grantConsent))
+	s := &server{store{db, bindQueries(db)}, auth.Authenticator{Tokens: tokens, Identity: signer, Resolver: principalResolver{db}}, config, logger}
+	router := gin.New()
+	router.RedirectTrailingSlash = false
+	router.HandleMethodNotAllowed = true
+	router.UseEscapedPath = true
+	router.UnescapePathValues = false
+	_ = router.SetTrustedProxies(nil)
+	router.NoRoute(func(c *gin.Context) {
+		http.NotFound(c.Writer, c.Request)
+	})
+	router.NoMethod(func(c *gin.Context) {
+		http.Error(c.Writer, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
+	s.register(router, http.MethodGet, "/health", s.health)
+	s.register(router, http.MethodPost, "/me/sync", s.sync)
+	s.register(router, http.MethodGet, "/me", s.user("", s.me))
+	s.register(router, http.MethodPut, "/me", s.mutation("", s.updateMe))
+	s.register(router, http.MethodGet, "/me/scopes", s.user("", s.scopes))
+	s.register(router, http.MethodGet, "/users/me/settings", s.user("", s.settings))
+	s.register(router, http.MethodPatch, "/users/me/settings", s.mutation("", s.updateSettings))
+	s.register(router, http.MethodGet, "/users/me/preferences", s.user("", s.preferences))
+	s.register(router, http.MethodPut, "/users/me/preferences", s.mutation("", s.updatePreferences))
+	s.register(router, http.MethodDelete, "/users/me/preferences", s.mutation("", s.revokePreferences))
+	s.register(router, http.MethodPost, "/users/me/consent", s.mutation("", s.grantConsent))
 
-	s.register(mux, "GET /org", s.user(memberOnly, s.organization))
-	s.register(mux, "PATCH /org", s.mutation(auth.OrgAdmin, s.renameOrg))
-	s.register(mux, "GET /org/groups", s.user(memberOnly, s.groups))
-	s.register(mux, "POST /org/groups", s.mutation(auth.OrgAdmin, s.createGroup))
-	s.register(mux, "PATCH /org/groups/{group_id}", s.mutation(auth.GroupAdmin, s.updateGroup))
-	s.register(mux, "DELETE /org/groups/{group_id}", s.mutation(auth.OrgAdmin, s.deleteGroup))
-	s.register(mux, "GET /org/members", s.user(memberOnly, s.orgMembers))
-	s.register(mux, "PATCH /org/members/{user_id}", s.mutation(auth.OrgAdmin, s.changeOrgRole))
-	s.register(mux, "DELETE /org/members/{user_id}", s.setMemberStatus(false))
-	s.register(mux, "POST /org/members/{user_id}/reactivate", s.setMemberStatus(true))
-	s.register(mux, "GET /org/groups/{group_id}/members", s.user(memberOnly, s.groupMembers))
-	s.register(mux, "POST /org/groups/{group_id}/members", s.mutation(auth.GroupAdmin, s.addGroupMember))
-	s.register(mux, "PATCH /org/groups/{group_id}/members/{user_id}", s.mutation(auth.GroupAdmin, s.changeGroupRole))
-	s.register(mux, "DELETE /org/groups/{group_id}/members/{user_id}", s.mutation(auth.GroupAdmin, s.removeGroupMember))
-	s.register(mux, "GET /org/invitations", s.user(auth.OrgAdmin, s.invitations))
-	s.register(mux, "POST /org/invitations", s.createInvitation)
-	s.register(mux, "DELETE /org/invitations/{invitation_id}", s.revokeInvitation)
+	s.register(router, http.MethodGet, "/org", s.user(memberOnly, s.organization))
+	s.register(router, http.MethodPatch, "/org", s.mutation(auth.OrgAdmin, s.renameOrg))
+	s.register(router, http.MethodGet, "/org/groups", s.user(memberOnly, s.groups))
+	s.register(router, http.MethodPost, "/org/groups", s.mutation(auth.OrgAdmin, s.createGroup))
+	s.register(router, http.MethodPatch, "/org/groups/:group_id", s.mutation(auth.GroupAdmin, s.updateGroup))
+	s.register(router, http.MethodDelete, "/org/groups/:group_id", s.mutation(auth.OrgAdmin, s.deleteGroup))
+	s.register(router, http.MethodGet, "/org/members", s.user(memberOnly, s.orgMembers))
+	s.register(router, http.MethodPatch, "/org/members/:user_id", s.mutation(auth.OrgAdmin, s.changeOrgRole))
+	s.register(router, http.MethodDelete, "/org/members/:user_id", s.setMemberStatus(false))
+	s.register(router, http.MethodPost, "/org/members/:user_id/reactivate", s.setMemberStatus(true))
+	s.register(router, http.MethodGet, "/org/groups/:group_id/members", s.user(memberOnly, s.groupMembers))
+	s.register(router, http.MethodPost, "/org/groups/:group_id/members", s.mutation(auth.GroupAdmin, s.addGroupMember))
+	s.register(router, http.MethodPatch, "/org/groups/:group_id/members/:user_id", s.mutation(auth.GroupAdmin, s.changeGroupRole))
+	s.register(router, http.MethodDelete, "/org/groups/:group_id/members/:user_id", s.mutation(auth.GroupAdmin, s.removeGroupMember))
+	s.register(router, http.MethodGet, "/org/invitations", s.user(auth.OrgAdmin, s.invitations))
+	s.register(router, http.MethodPost, "/org/invitations", s.createInvitation)
+	s.register(router, http.MethodDelete, "/org/invitations/:invitation_id", s.revokeInvitation)
 
-	s.register(mux, "GET /internal/principals/by-sub/{sub}", s.service(s.bySubject))
-	s.register(mux, "GET /internal/principals/{user_id}", s.service(s.byUserID))
-	s.register(mux, "GET /internal/users/{user_id}/context", s.service(s.userContext))
-	return mux
+	s.register(router, http.MethodGet, "/internal/principals/by-sub/:sub", s.service(s.bySubject))
+	s.register(router, http.MethodGet, "/internal/principals/:user_id", s.service(s.byUserID))
+	s.register(router, http.MethodGet, "/internal/users/:user_id/context", s.service(s.userContext))
+	return router
 }
 
 func (s *server) health(r *http.Request) (response, error) {
@@ -102,8 +116,18 @@ func (s *server) health(r *http.Request) (response, error) {
 	return ok(object{"status": "ok"}), nil
 }
 
-func (s *server) register(mux *http.ServeMux, pattern string, h handler) {
-	mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+func (s *server) register(router *gin.Engine, method, path string, h handler) {
+	handler := func(c *gin.Context) {
+		w, r := c.Writer, c.Request
+		r.Pattern = r.Method + " " + c.FullPath()
+		for _, param := range c.Params {
+			value, err := url.PathUnescape(param.Value)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			r.SetPathValue(param.Key, value)
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 32<<10)
 		w.Header().Set("Cache-Control", "no-store")
 		result, err := h(r)
@@ -122,7 +146,11 @@ func (s *server) register(mux *http.ServeMux, pattern string, h handler) {
 		if err := json.NewEncoder(w).Encode(result.body); err != nil {
 			s.log.Debug("write identity response", "error", err)
 		}
-	})
+	}
+	router.Handle(method, path, handler)
+	if method == http.MethodGet {
+		router.HEAD(path, handler)
+	}
 }
 
 func (s *server) failure(r *http.Request, err error) response {
@@ -136,7 +164,7 @@ func (s *server) failure(r *http.Request, err error) response {
 		status, detail = 401, object{"code": "UNAUTHENTICATED", "message": "Invalid or missing credentials"}
 	case errors.Is(err, auth.ErrNotFound) && !strings.HasPrefix(r.URL.Path, "/internal/"):
 		status, detail = 401, object{"code": "SYNC_REQUIRED", "message": "Call POST /me/sync first"}
-	case errors.Is(err, auth.ErrNotFound), errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, auth.ErrNotFound), errors.Is(err, sql.ErrNoRows), orm.IsNotFound(err):
 		status, detail = 404, "Identity record not found"
 	case errors.Is(err, auth.ErrDeactivated):
 		status = 403
@@ -179,7 +207,7 @@ func (s *server) user(role string, h userHandler) handler {
 		if err := checkRole(r, p, role); err != nil {
 			return response{}, err
 		}
-		return h(r, s.db, p)
+		return h(r, s.read, p)
 	}
 }
 
@@ -190,7 +218,7 @@ func (s *server) mutation(role string, h userHandler) handler {
 			return response{}, err
 		}
 		defer tx.Rollback()
-		result, err := h(r, tx, p)
+		result, err := h(r, tx.queries, p)
 		if err != nil {
 			return response{}, err
 		}
@@ -212,7 +240,7 @@ func (s *server) auditOrg(r *http.Request, actor, invitationID string) {
 		"user_id", r.PathValue("user_id"), "group_id", r.PathValue("group_id"), "invitation_id", invitationID)
 }
 
-func (s *server) beginAuthorized(r *http.Request, role string) (*sql.Tx, auth.Principal, error) {
+func (s *server) beginAuthorized(r *http.Request, role string) (*transaction, auth.Principal, error) {
 	// Verify credentials before taking a database lock. Resolve permissions
 	// inside the transaction, after acquiring the lock.
 	var p auth.Principal
@@ -233,10 +261,10 @@ func (s *server) beginAuthorized(r *http.Request, role string) (*sql.Tx, auth.Pr
 	}
 
 	ctx := r.Context()
-	var tx *sql.Tx
+	var tx *transaction
 	var err error
 	if role == "" {
-		tx, err = s.db.BeginTx(ctx, nil)
+		tx, err = s.begin(ctx, nil)
 	} else {
 		tx, err = s.membershipTx(ctx)
 	}
@@ -250,9 +278,12 @@ func (s *server) beginAuthorized(r *http.Request, role string) (*sql.Tx, auth.Pr
 		}
 	}()
 	if role == "" {
-		var userID string
-		err = tx.QueryRowContext(ctx, "SELECT id FROM users u WHERE "+column+"=$1 FOR UPDATE", id).Scan(&userID)
-		if errors.Is(err, sql.ErrNoRows) {
+		match := user.SubjectEQ(id)
+		if p.Via == "service" {
+			match = user.IDEQ(id)
+		}
+		_, err = tx.queries.ent.User.Query().Where(match).ForUpdate().OnlyID(ctx)
+		if orm.IsNotFound(err) {
 			err = auth.ErrNotFound
 		}
 		if err != nil {
@@ -304,16 +335,4 @@ func decode[T any](r *http.Request, dst *T, strict bool) error {
 
 func validName(name string) bool {
 	return strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 255
-}
-
-func requiredRow(ctx context.Context, q queries, statement string, args ...any) error {
-	result, err := q.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
-		return sql.ErrNoRows
-	}
-	return err
 }

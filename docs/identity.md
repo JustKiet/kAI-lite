@@ -46,3 +46,13 @@ The service migrates a fresh PostgreSQL database and binds it to its configured 
 ## Verification
 
 `go test ./...` covers the shared auth contracts. To also run the HTTP and PostgreSQL integration test, set `IDENTITY_TEST_DATABASE_URL` to a disposable empty PostgreSQL database and rerun the command.
+
+## Development
+
+Gin registers the HTTP routes. Ent generates the PostgreSQL client from the Go schemas in `services/svc-identity/internal/ent/schema/`. Regenerate the client with the Go 1.25 toolchain after editing those definitions.
+
+```sh
+go generate ./services/svc-identity/internal/ent
+```
+
+The embedded SQL migration defines the database schema for fresh and existing deployments. Update the versioned SQL alongside any Ent schema change that affects storage. Principal lookup and bulk membership sync use PostgreSQL queries within the same transactions as Ent writes.

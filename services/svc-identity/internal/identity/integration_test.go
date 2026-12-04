@@ -125,11 +125,33 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 	// An unverified copy of the bootstrap email carries no privileges.
 	unverified := token("103", "admin@example.test", false)
 	call("GET", "/health", "", "", "", 200)
+
+	// Rows written by the SQL-backed service must work through Gin and Ent.
+	existingID := newID()
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO users (id,subject,username,full_name)
+		VALUES ($1,'provider/team+account','existing','Existing User')`, existingID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO user_settings (user_id,locale) VALUES ($1,'vi-VN')`, existingID); err != nil {
+		t.Fatal(err)
+	}
+	record := call("GET", "/internal/principals/by-sub/provider%2Fteam+account", "", signer.Mint(""), "", 200)
+	if record["user_id"] != existingID {
+		t.Fatalf("escaped subject resolved to %v", record)
+	}
+	existing := call("GET", "/me", "", signer.Mint(existingID), "", 200)
+	if existing["full_name"] != "Existing User" {
+		t.Fatalf("existing profile read through Ent: %v", existing)
+	}
+	if data := call("GET", "/users/me/settings", "", signer.Mint(existingID), "", 200); data["locale"] != "vi-VN" {
+		t.Fatalf("existing settings read through Ent: %v", data)
+	}
 	call("GET", "/me", admin, "", "", 401)
 	call("POST", "/me/sync", unverified, "", "", 200)
 	call("PATCH", "/org", unverified, "", `{"name":"Other"}`, 403)
 	adminID := id(call("POST", "/me/sync", admin, "", "", 200), "id")
 	call("PATCH", "/org", admin, "", `{"name":"Kai Lab"}`, 200)
+	call("POST", "/org/groups", admin, "", `{"name":"engineering"}`, 400)
 	parent := id(call("POST", "/org/groups", admin, "", `{"name":"Research"}`, 201), "id")
 	child := id(call("POST", "/org/groups", admin, "", `{"name":"Applied","parent_group_id":"`+parent+`"}`, 201), "id")
 	call("PATCH", "/org/groups/"+child, admin, "", `{"description":"Applied research"}`, 200)
@@ -193,14 +215,20 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 	if data["city"] != nil || data["utc_offset_minutes"] != float64(420) {
 		t.Fatalf("unexpected consent projection: %v", data)
 	}
+
+	call("POST", "/users/me/consent", member, "", `{"version":"v1","categories":{"location":true},"data_source":"manual","city":"Hanoi"}`, 200)
+	var savedTimezone *string
+	if err := db.QueryRow("SELECT timezone FROM preferences WHERE user_id=$1", memberID).Scan(&savedTimezone); err != nil || savedTimezone != nil {
+		t.Fatalf("renewed consent retained a disallowed stored timezone: %v, %v", savedTimezone, err)
+	}
 	call("DELETE", "/users/me/preferences", member, "", "", 204)
 	data = call("GET", path, "", service, "", 200)
 	if data["timezone"] != nil {
 		t.Fatalf("revoked timezone was returned: %v", data)
 	}
 	var consentActions int
-	if err := db.QueryRow("SELECT count(*) FROM consent_log WHERE user_id=$1", memberID).Scan(&consentActions); err != nil || consentActions != 2 {
-		t.Fatalf("expected grant and revoke audit rows, count %d, error %v", consentActions, err)
+	if err := db.QueryRow("SELECT count(*) FROM consent_log WHERE user_id=$1", memberID).Scan(&consentActions); err != nil || consentActions != 3 {
+		t.Fatalf("expected two grants and one revoke, count %d, error %v", consentActions, err)
 	}
 
 	// Deactivation and concurrent sign-ins cannot re-add a user's groups.

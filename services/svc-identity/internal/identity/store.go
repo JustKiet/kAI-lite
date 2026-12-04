@@ -12,19 +12,61 @@ import (
 	"strings"
 	"time"
 
+	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
 )
 
 //go:embed schema.sql
 var schema string
 
-type queries interface {
+type sqlExecutor interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-type store struct{ db *sql.DB }
+type queries struct {
+	sqlExecutor
+	ent *orm.Client
+}
+
+func bindQueries(q sqlExecutor) queries {
+	var driver dialect.Driver = entsql.NewDriver(dialect.Postgres, entsql.Conn{ExecQuerier: q})
+	if _, inTransaction := q.(*sql.Tx); inTransaction {
+		driver = transactionDriver{driver}
+	}
+	return queries{q, orm.NewClient(orm.Driver(driver))}
+}
+
+// The outer SQL transaction owns the advisory lock, commit, and rollback.
+// Ent builders that open a transaction reuse that same connection.
+type transactionDriver struct{ dialect.Driver }
+
+func (d transactionDriver) Tx(context.Context) (dialect.Tx, error) {
+	return dialect.NopTx(d.Driver), nil
+}
+
+func (transactionDriver) Close() error { return nil }
+
+type store struct {
+	db   *sql.DB
+	read queries
+}
+
+type transaction struct {
+	*sql.Tx
+	queries queries
+}
+
+func (s store) begin(ctx context.Context, options *sql.TxOptions) (*transaction, error) {
+	tx, err := s.db.BeginTx(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	return &transaction{tx, bindQueries(tx)}, nil
+}
 
 type Bootstrap struct {
 	Issuer, Name, Slug, Groups string
@@ -125,8 +167,8 @@ func newID() string {
 
 // Lock the singleton membership graph before checking permissions or changing
 // it. This serializes concurrent sync, invitation and admin decisions.
-func (s store) membershipTx(ctx context.Context) (*sql.Tx, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s store) membershipTx(ctx context.Context) (*transaction, error) {
+	tx, err := s.begin(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +179,7 @@ func (s store) membershipTx(ctx context.Context) (*sql.Tx, error) {
 	return tx, nil
 }
 
-type principalResolver struct{ q queries }
+type principalResolver struct{ q sqlExecutor }
 
 func (r principalResolver) BySubject(ctx context.Context, subject string) (auth.PrincipalRecord, error) {
 	return r.principal(ctx, "u.subject", subject)

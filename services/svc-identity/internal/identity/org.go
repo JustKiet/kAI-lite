@@ -2,16 +2,31 @@ package identity
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
 
+	entsql "entgo.io/ent/dialect/sql"
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/group"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/groupexclusion"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/groupmembership"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/orgmembership"
 )
 
 func (s *server) organization(r *http.Request, q queries, p auth.Principal) (response, error) {
-	org, err := rowJSON(r.Context(), q, "SELECT jsonb_build_object('id',id,'name',name,'slug',slug) FROM organizations WHERE id=$1", p.OrganizationID)
-	return ok(org), err
+	org, err := q.ent.Organization.Get(r.Context(), *p.OrganizationID)
+	if err != nil {
+		return response{}, err
+	}
+	return ok(organizationBody(org)), nil
+}
+
+func organizationBody(org *orm.Organization) object {
+	return object{"id": org.ID, "name": org.Name, "slug": org.Slug}
 }
 
 func (s *server) renameOrg(r *http.Request, q queries, p auth.Principal) (response, error) {
@@ -22,23 +37,38 @@ func (s *server) renameOrg(r *http.Request, q queries, p auth.Principal) (respon
 	if !validName(body.Name) {
 		return response{}, invalid("name must contain 1 to 255 characters")
 	}
-	org, err := rowJSON(r.Context(), q, `UPDATE organizations SET name=$2 WHERE id=$1
-		RETURNING jsonb_build_object('id',id,'name',name,'slug',slug)`, p.OrganizationID, body.Name)
-	return ok(org), err
+	org, err := q.ent.Organization.UpdateOneID(*p.OrganizationID).SetName(body.Name).Save(r.Context())
+	if err != nil {
+		return response{}, err
+	}
+	return ok(organizationBody(org)), nil
 }
 
-const groupJSON = "jsonb_build_object('id',id,'organization_id',organization_id,'parent_group_id',parent_group_id," +
-	"'name',name,'description',description,'created_by',created_by)"
+func groupBody(g *orm.Group) object {
+	return object{
+		"id": g.ID, "organization_id": g.OrganizationID, "parent_group_id": g.ParentGroupID,
+		"name": g.Name, "description": g.Description, "created_by": g.CreatedBy,
+	}
+}
 
 func (s *server) groups(r *http.Request, q queries, p auth.Principal) (response, error) {
-	data, err := listJSON(r.Context(), q, "SELECT "+groupJSON+
-		" FROM groups WHERE organization_id=$1 ORDER BY lower(name),id", p.OrganizationID)
-	return ok(object{"groups": data}), err
+	rows, err := q.ent.Group.Query().Where(group.OrganizationIDEQ(*p.OrganizationID)).
+		Order(func(selector *entsql.Selector) {
+			selector.OrderBy(entsql.Lower(selector.C(group.FieldName)), selector.C(group.FieldID))
+		}).All(r.Context())
+	if err != nil {
+		return response{}, err
+	}
+	data := make([]object, 0, len(rows))
+	for _, row := range rows {
+		data = append(data, groupBody(row))
+	}
+	return ok(object{"groups": data}), nil
 }
 
 func checkGroup(ctx context.Context, q queries, groupID string, orgID *string) error {
-	var found string
-	return q.QueryRowContext(ctx, "SELECT id FROM groups WHERE id=$1 AND organization_id=$2", groupID, orgID).Scan(&found)
+	_, err := q.ent.Group.Query().Where(group.IDEQ(groupID), group.OrganizationIDEQ(*orgID)).OnlyID(ctx)
+	return err
 }
 
 func (s *server) createGroup(r *http.Request, q queries, p auth.Principal) (response, error) {
@@ -59,10 +89,18 @@ func (s *server) createGroup(r *http.Request, q queries, p auth.Principal) (resp
 			return response{}, err
 		}
 	}
-	group, err := rowJSON(ctx, q, `INSERT INTO groups (id,organization_id,parent_group_id,name,description,created_by)
-		VALUES ($1,$2,$3,$4,$5,$6) RETURNING `+groupJSON, newID(), p.OrganizationID,
-		body.ParentGroupID, body.Name, body.Description, p.UserID)
-	return created(group), err
+	row, err := q.ent.Group.Create().
+		SetID(newID()).
+		SetOrganizationID(*p.OrganizationID).
+		SetNillableParentGroupID(body.ParentGroupID).
+		SetName(body.Name).
+		SetNillableDescription(body.Description).
+		SetCreatedBy(p.UserID).
+		Save(ctx)
+	if err != nil {
+		return response{}, err
+	}
+	return created(groupBody(row)), nil
 }
 
 func (s *server) updateGroup(r *http.Request, q queries, p auth.Principal) (response, error) {
@@ -76,15 +114,20 @@ func (s *server) updateGroup(r *http.Request, q queries, p auth.Principal) (resp
 	if body.Name != nil && !validName(*body.Name) {
 		return response{}, invalid("name must contain 1 to 255 characters")
 	}
-	group, err := rowJSON(r.Context(), q, `UPDATE groups SET name=COALESCE($3,name),description=COALESCE($4,description)
-		WHERE id=$1 AND organization_id=$2 RETURNING `+groupJSON, r.PathValue("group_id"), p.OrganizationID,
-		body.Name, body.Description)
-	return ok(group), err
+	row, err := q.ent.Group.UpdateOneID(r.PathValue("group_id")).
+		Where(group.OrganizationIDEQ(*p.OrganizationID)).
+		SetNillableName(body.Name).
+		SetNillableDescription(body.Description).
+		Save(r.Context())
+	if err != nil {
+		return response{}, err
+	}
+	return ok(groupBody(row)), nil
 }
 
 func (s *server) deleteGroup(r *http.Request, q queries, p auth.Principal) (response, error) {
-	return noContent(), requiredRow(r.Context(), q, "DELETE FROM groups WHERE id=$1 AND organization_id=$2",
-		r.PathValue("group_id"), p.OrganizationID)
+	return noContent(), q.ent.Group.DeleteOneID(r.PathValue("group_id")).
+		Where(group.OrganizationIDEQ(*p.OrganizationID)).Exec(r.Context())
 }
 
 const memberJSON = "jsonb_build_object('user_id',m.user_id,'username',u.username,'email',u.email,'full_name',u.full_name,'role',m.role,"
@@ -144,13 +187,12 @@ func (s *server) changeOrgRole(r *http.Request, q queries, p auth.Principal) (re
 		return response{}, invalid("role must be MEMBER or ORG_ADMIN")
 	}
 	ctx, id := r.Context(), r.PathValue("user_id")
-	var active bool
-	err := q.QueryRowContext(ctx, "SELECT status='active' FROM org_memberships WHERE user_id=$1 AND organization_id=$2",
-		id, p.OrganizationID).Scan(&active)
+	row, err := q.ent.OrgMembership.Query().Where(orgmembership.IDEQ(id),
+		orgmembership.OrganizationIDEQ(*p.OrganizationID)).Only(ctx)
 	if err != nil {
 		return response{}, err
 	}
-	if !active {
+	if row.Status != "active" {
 		return response{}, bad("Reactivate this account before changing its role")
 	}
 	if body.Role == auth.Member {
@@ -158,7 +200,7 @@ func (s *server) changeOrgRole(r *http.Request, q queries, p auth.Principal) (re
 			return response{}, err
 		}
 	}
-	if _, err := q.ExecContext(ctx, "UPDATE org_memberships SET role=$2,source='MANUAL' WHERE user_id=$1", id, body.Role); err != nil {
+	if err := q.ent.OrgMembership.UpdateOneID(id).SetRole(body.Role).SetSource("MANUAL").Exec(ctx); err != nil {
 		return response{}, err
 	}
 	return orgMember(ctx, q, p.OrganizationID, id)
@@ -183,23 +225,26 @@ func (s *server) setMemberStatus(active bool) handler {
 		if err != nil {
 			return response{}, err
 		}
+		q := tx.queries
 		if active {
-			_, err = tx.ExecContext(ctx, `UPDATE org_memberships SET status='active',deactivated_at=NULL,deactivated_by=NULL
-				WHERE user_id=$1 AND status='deactivated'`, id)
+			err = q.ent.OrgMembership.Update().
+				Where(orgmembership.IDEQ(id), orgmembership.StatusEQ("deactivated")).
+				SetStatus("active").ClearDeactivatedAt().ClearDeactivatedBy().Exec(ctx)
 		} else {
-			err = activeAdminGuard(ctx, tx, p.OrganizationID, id, "remove")
+			err = activeAdminGuard(ctx, q, p.OrganizationID, id, "remove")
 			if err == nil {
-				_, err = tx.ExecContext(ctx, `UPDATE org_memberships SET status='deactivated',deactivated_at=now(),deactivated_by=$2
-					WHERE user_id=$1 AND status='active'`, id, p.UserID)
+				err = q.ent.OrgMembership.Update().
+					Where(orgmembership.IDEQ(id), orgmembership.StatusEQ("active")).
+					SetStatus("deactivated").SetDeactivatedAt(time.Now()).SetDeactivatedBy(p.UserID).Exec(ctx)
 			}
 			if err == nil {
-				_, err = tx.ExecContext(ctx, "DELETE FROM group_memberships WHERE user_id=$1", id)
+				_, err = q.ent.GroupMembership.Delete().Where(groupmembership.UserIDEQ(id)).Exec(ctx)
 			}
 		}
 		if err != nil {
 			return response{}, err
 		}
-		result, err := orgMember(ctx, tx, p.OrganizationID, id)
+		result, err := orgMember(ctx, q, p.OrganizationID, id)
 		if err != nil {
 			return response{}, err
 		}
@@ -277,11 +322,13 @@ func (s *server) addGroupMember(r *http.Request, q queries, p auth.Principal) (r
 	if !active {
 		return response{}, bad("Only active organization members can join its groups")
 	}
-	if _, err := q.ExecContext(ctx, "DELETE FROM group_exclusions WHERE user_id=$1 AND group_id=$2", body.UserID, groupID); err != nil {
+	_, err = q.ent.GroupExclusion.Delete().
+		Where(groupexclusion.UserIDEQ(body.UserID), groupexclusion.GroupIDEQ(groupID)).Exec(ctx)
+	if err != nil {
 		return response{}, err
 	}
-	_, err = q.ExecContext(ctx, "INSERT INTO group_memberships (user_id,group_id,role,source) VALUES ($1,$2,$3,'MANUAL')",
-		body.UserID, groupID, body.Role)
+	err = q.ent.GroupMembership.Create().SetUserID(body.UserID).SetGroupID(groupID).
+		SetRole(body.Role).SetSource("MANUAL").Exec(ctx)
 	if err != nil {
 		return response{}, err
 	}
@@ -302,10 +349,14 @@ func (s *server) changeGroupRole(r *http.Request, q queries, p auth.Principal) (
 	if err := checkGroup(ctx, q, groupID, p.OrganizationID); err != nil {
 		return response{}, err
 	}
-	err := requiredRow(ctx, q, "UPDATE group_memberships SET role=$3,source='MANUAL' WHERE group_id=$1 AND user_id=$2",
-		groupID, userID, body.Role)
+	changed, err := q.ent.GroupMembership.Update().
+		Where(groupmembership.GroupIDEQ(groupID), groupmembership.UserIDEQ(userID)).
+		SetRole(body.Role).SetSource("MANUAL").Save(ctx)
 	if err != nil {
 		return response{}, err
+	}
+	if changed == 0 {
+		return response{}, sql.ErrNoRows
 	}
 	return groupMember(ctx, q, groupID, userID)
 }
@@ -315,10 +366,18 @@ func (s *server) removeGroupMember(r *http.Request, q queries, p auth.Principal)
 	if err := checkGroup(ctx, q, groupID, p.OrganizationID); err != nil {
 		return response{}, err
 	}
-	if err := requiredRow(ctx, q, "DELETE FROM group_memberships WHERE group_id=$1 AND user_id=$2", groupID, userID); err != nil {
+	removed, err := q.ent.GroupMembership.Delete().
+		Where(groupmembership.GroupIDEQ(groupID), groupmembership.UserIDEQ(userID)).Exec(ctx)
+	if err != nil {
 		return response{}, err
 	}
-	_, err := q.ExecContext(ctx, `INSERT INTO group_exclusions (user_id,group_id,excluded_by) VALUES ($1,$2,$3)
-		ON CONFLICT DO NOTHING`, userID, groupID, p.UserID)
+	if removed == 0 {
+		return response{}, sql.ErrNoRows
+	}
+	err = q.ent.GroupExclusion.Create().SetUserID(userID).SetGroupID(groupID).SetExcludedBy(p.UserID).
+		OnConflictColumns(groupexclusion.FieldUserID, groupexclusion.FieldGroupID).DoNothing().Exec(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
 	return noContent(), err
 }

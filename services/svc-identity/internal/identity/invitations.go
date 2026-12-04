@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"regexp"
 	"slices"
@@ -10,21 +9,40 @@ import (
 	"time"
 	"unicode/utf8"
 
+	entsql "entgo.io/ent/dialect/sql"
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	orm "github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/group"
+	"github.com/JustKiet/kai-desktop/services/svc-identity/internal/ent/invitation"
 	"github.com/lib/pq"
 )
 
-const invitationJSON = "jsonb_build_object('id',id,'email',email,'role',role,'group_ids',group_ids,'status',status," +
-	"'invited_by',invited_by,'account_created',account_subject IS NOT NULL,'created_at',created_at,'accepted_at',accepted_at)"
+func invitationBody(row *orm.Invitation) object {
+	return object{
+		"id": row.ID, "email": row.Email, "role": row.Role, "group_ids": row.GroupIds,
+		"status": row.Status, "invited_by": row.InvitedBy, "account_created": row.AccountSubject != nil,
+		"created_at": row.CreatedAt, "accepted_at": row.AcceptedAt,
+	}
+}
 
 func (s *server) invitations(r *http.Request, q queries, p auth.Principal) (response, error) {
 	closed, err := boolQuery(r, "include_closed")
 	if err != nil {
 		return response{}, err
 	}
-	data, err := listJSON(r.Context(), q, "SELECT "+invitationJSON+` FROM invitations
-		WHERE organization_id=$1 AND ($2 OR status='pending') ORDER BY created_at DESC,id`, p.OrganizationID, closed)
-	return ok(object{"invitations": data, "account_creation": s.config.Accounts != nil}), err
+	query := q.ent.Invitation.Query().Where(invitation.OrganizationIDEQ(*p.OrganizationID))
+	if !closed {
+		query.Where(invitation.StatusEQ("pending"))
+	}
+	rows, err := query.Order(invitation.ByCreatedAt(entsql.OrderDesc()), invitation.ByID()).All(r.Context())
+	if err != nil {
+		return response{}, err
+	}
+	data := make([]object, 0, len(rows))
+	for _, row := range rows {
+		data = append(data, invitationBody(row))
+	}
+	return ok(object{"invitations": data, "account_creation": s.config.Accounts != nil}), nil
 }
 
 var emailPattern = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
@@ -60,10 +78,9 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 
 	slices.Sort(body.GroupIDs)
 	body.GroupIDs = slices.Compact(body.GroupIDs)
-	groupIDs := pq.Array(body.GroupIDs)
-	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM groups WHERE organization_id=$1 AND id=ANY($2)",
-		p.OrganizationID, groupIDs).Scan(&count); err != nil {
+	q := tx.queries
+	count, err := q.ent.Group.Query().Where(group.OrganizationIDEQ(*p.OrganizationID), group.IDIn(body.GroupIDs...)).Count(ctx)
+	if err != nil {
 		return response{}, err
 	}
 	if count != len(body.GroupIDs) {
@@ -108,9 +125,17 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 			}
 		}
 	}
-	data, err := rowJSON(ctx, tx, `INSERT INTO invitations (id,organization_id,email,role,group_ids,invited_by,account_subject)
-		VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,'')) RETURNING `+invitationJSON,
-		id, p.OrganizationID, email, body.Role, groupIDs, p.UserID, subject)
+	create := q.ent.Invitation.Create().
+		SetID(id).
+		SetOrganizationID(*p.OrganizationID).
+		SetEmail(email).
+		SetRole(body.Role).
+		SetGroupIds(pq.StringArray(body.GroupIDs)).
+		SetInvitedBy(p.UserID)
+	if subject != "" {
+		create.SetAccountSubject(subject)
+	}
+	row, err := create.Save(ctx)
 	if err != nil {
 		return response{}, err
 	}
@@ -119,10 +144,7 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 	}
 	committed = true
 	s.auditOrg(r, p.UserID, id)
-	var result object
-	if err := json.Unmarshal(data, &result); err != nil {
-		return response{}, err
-	}
+	result := invitationBody(row)
 	result["temporary_password"], result["account_setup_url"] = nil, nil
 	if setupLink != "" {
 		result["account_setup_url"] = setupLink
@@ -138,8 +160,7 @@ func (s *server) accountError(err error) error {
 func (s *server) cleanupInvitationAccount(request context.Context, id, subject string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(request), 6*time.Second)
 	defer cancel()
-	var exists bool
-	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT FROM invitations WHERE id=$1)", id).Scan(&exists)
+	exists, err := s.read.ent.Invitation.Query().Where(invitation.IDEQ(id)).Exist(ctx)
 	if err == nil && !exists {
 		err = s.config.Accounts.call(ctx, http.MethodDelete, usersAPI+subject+"/", nil, nil)
 	}
@@ -155,25 +176,24 @@ func (s *server) revokeInvitation(r *http.Request) (response, error) {
 		return response{}, err
 	}
 	defer tx.Rollback()
-	var status string
-	var subject *string
-	err = tx.QueryRowContext(ctx, "SELECT status,account_subject FROM invitations WHERE id=$1 AND organization_id=$2",
-		id, p.OrganizationID).Scan(&status, &subject)
+	q := tx.queries
+	row, err := q.ent.Invitation.Query().Where(invitation.IDEQ(id), invitation.OrganizationIDEQ(*p.OrganizationID)).Only(ctx)
 	if err != nil {
 		return response{}, err
 	}
-	if status == "accepted" {
+	if row.Status == "accepted" {
 		return response{}, bad("This invitation was already accepted")
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE invitations SET status='revoked',revoked_at=now() WHERE id=$1 AND status='pending'", id)
-	if err != nil {
-		return response{}, err
+	if row.Status == "pending" {
+		if err := q.ent.Invitation.UpdateOneID(id).SetStatus("revoked").SetRevokedAt(time.Now()).Exec(ctx); err != nil {
+			return response{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return response{}, err
 	}
 	s.auditOrg(r, p.UserID, id)
-	if subject != nil && s.config.Accounts != nil {
+	if subject := row.AccountSubject; subject != nil && s.config.Accounts != nil {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := s.config.Accounts.setEnabled(ctx, *subject, false); err != nil {
