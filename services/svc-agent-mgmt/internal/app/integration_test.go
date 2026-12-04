@@ -387,7 +387,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 			t.Fatal(err)
 		}
 		pkce.Store(authorize.Query().Get("code_challenge"))
-		callback := callbackPath + "?state=" + url.QueryEscape(authorize.Query().Get("state")) + "&code=local-code&iss=" + url.QueryEscape(target.URL)
+		callback := "/mcp-connectors/oauth/callback?state=" + url.QueryEscape(authorize.Query().Get("state")) + "&code=local-code&iss=" + url.QueryEscape(target.URL)
 		call(t, "", http.MethodGet, callback, "", 200)
 		call(t, "", http.MethodGet, callback, "", 400)
 		path := "/internal/connectors/" + connID + "/credential"
