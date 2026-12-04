@@ -7,3 +7,5 @@
 !services/
 !services/svc-identity/
 !services/svc-identity/**
+!services/svc-agent-mgmt/
+!services/svc-agent-mgmt/**

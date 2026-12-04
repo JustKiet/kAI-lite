@@ -1,0 +1,425 @@
+package agent
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type testResolver map[string]auth.PrincipalRecord
+
+func (p testResolver) BySubject(ctx context.Context, id string) (auth.PrincipalRecord, error) {
+	return p.ByUserID(ctx, id)
+}
+func (p testResolver) ByUserID(_ context.Context, id string) (auth.PrincipalRecord, error) {
+	if item, ok := p[id]; ok {
+		return item, nil
+	}
+	return auth.PrincipalRecord{}, auth.ErrNotFound
+}
+
+func agentTestDB(t *testing.T, dsn string) *ent.Client {
+	t.Helper()
+	ctx := context.Background()
+	admin, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.Close() })
+	name := "test_agent_" + strings.ReplaceAll(uid(), "-", "")
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.ExecContext(ctx, "DROP SCHEMA "+name+" CASCADE") })
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Set("search_path", name)
+	u.RawQuery = q.Encode()
+	db, err := Open(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
+	dsn, endpoint := os.Getenv("AGENT_TEST_DATABASE_URL"), os.Getenv("AGENT_TEST_S3_ENDPOINT")
+	if dsn == "" || endpoint == "" {
+		t.Skip("Set AGENT_TEST_DATABASE_URL and AGENT_TEST_S3_ENDPOINT to run the integration test")
+	}
+	ctx := context.Background()
+	db := agentTestDB(t, dsn)
+	storage, err := NewStorage(endpoint, endpoint, endpoint, os.Getenv("AGENT_TEST_S3_BUCKET"), "us-east-1", os.Getenv("AGENT_TEST_S3_ACCESS_KEY"), os.Getenv("AGENT_TEST_S3_SECRET_KEY"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	owner, member := uid(), uid()
+	t.Cleanup(func() { _ = storage.removePrefix(ctx, "users/"+owner+"/") })
+	signer, err := auth.NewServiceIdentity("svc-agent-worker", strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewConnectorConfig(base64.URLEncoding.EncodeToString(make([]byte, 32)), "http://localhost:8002", []string{"127.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Identity = signer
+	org := uid()
+	validator, bearer := testTokenValidator(t, owner)
+	service := New(db, Config{
+		Auth: auth.Authenticator{Tokens: validator, Identity: signer, Resolver: testResolver{
+			owner:  {UserID: owner, OrganizationID: &org, OrgRole: ptr(auth.OrgAdmin)},
+			member: {UserID: member, OrganizationID: &org, OrgRole: ptr(auth.Member)},
+		}},
+		Storage: storage, Catalog: NewCatalog("gpt-4o-mini"), Connectors: c, UploadLimit: 50 << 20,
+		Origins: []string{"http://localhost:1420"},
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	handler := service.Handler()
+	call := func(t *testing.T, user, method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if user != "" {
+			req.Header.Set(auth.IdentityHeader, signer.Mint(user))
+		}
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		if out.Code != status {
+			t.Fatalf("%s %s returned %d, want %d: %s", method, req.URL.Path, out.Code, status, out.Body.String())
+		}
+		return out
+	}
+	id := func(t *testing.T, res *httptest.ResponseRecorder, key string) string {
+		t.Helper()
+		var data map[string]any
+		if err := json.Unmarshal(res.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		field, ok := data[key].(string)
+		if !ok || field == "" {
+			t.Fatalf("Response did not contain %s", key)
+		}
+		return field
+	}
+
+	preflight := httptest.NewRequest(http.MethodOptions, "/agents", nil)
+	preflight.Header.Set("Origin", "http://localhost:1420")
+	preflightResponse := httptest.NewRecorder()
+	handler.ServeHTTP(preflightResponse, preflight)
+	if preflightResponse.Code != http.StatusNoContent ||
+		preflightResponse.Header().Get("Access-Control-Allow-Origin") != "http://localhost:1420" {
+		t.Fatal("Agent route did not handle the browser preflight")
+	}
+
+	call(t, "", http.MethodGet, "/agents", "", 401)
+	call(t, "", http.MethodHead, "/health", "", 200)
+	call(t, "", http.MethodPut, "/health", "", 405)
+	agentID := id(t, call(t, owner, http.MethodPost, "/agents", `{"name":"Research","model_name":"test-model","visibility":"ORG"}`, 201), "id")
+	agentPath := "/agents/" + agentID
+	call(t, member, http.MethodGet, agentPath, "", 200)
+	bearerRequest := func(path string, expected int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != expected {
+			t.Fatalf("Bearer request for %s returned %d, want %d", path, rec.Code, expected)
+		}
+	}
+	bearerRequest(agentPath, 200)
+	bearerRequest("/internal"+agentPath+"/toolset", 403)
+	call(t, member, http.MethodPatch, agentPath, `{"name":"Denied"}`, 403)
+	call(t, owner, http.MethodPatch, agentPath, `{"name":"Updated","hidden_from_members":true}`, 200)
+	call(t, member, http.MethodGet, agentPath, "", 404)
+	if out := call(t, owner, http.MethodGet, "/agents", "", 200); strings.Contains(out.Body.String(), agentID) {
+		t.Fatal("Hidden agent appeared in the normal listing")
+	}
+	if out := call(t, owner, http.MethodGet, "/agents?manageable=true", "", 200); !strings.Contains(out.Body.String(), agentID) {
+		t.Fatal("Hidden agent did not appear in the management listing")
+	}
+	call(t, owner, http.MethodPatch, agentPath, `{"hidden_from_members":false}`, 200)
+
+	t.Run("skill upload and bundle", func(t *testing.T) {
+		formID := id(t, call(t, owner, http.MethodPost, "/skills", `{"name":"form-skill","display_name":"Form","description":"A form skill","instructions":"Original"}`, 201), "id")
+		call(t, owner, http.MethodPatch, "/skills/"+formID, `{"instructions":"Revised"}`, 200)
+		if out := call(t, owner, http.MethodGet, "/skills/"+formID, "", 200); !strings.Contains(out.Body.String(), "Revised") {
+			t.Fatal("Updated skill did not return revised instructions")
+		}
+		upload := call(t, owner, http.MethodPost, "/skills/upload-url", "", 201)
+		signed, uploadID := id(t, upload, "upload_url"), id(t, upload, "upload_id")
+		data := new(bytes.Buffer)
+		z := zip.NewWriter(data)
+		for name, body := range map[string]string{
+			"package/SKILL.md":                    "---\nname: zip-skill\ndescription: A zip skill\n---\n\nRead the sample.",
+			"package/reference/example+notes.txt": "example content",
+		} {
+			writer, err := z.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.WriteString(writer, body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		preflight, err := http.NewRequest(http.MethodOptions, signed, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preflight.Header.Set("Origin", "http://localhost:1420")
+		preflight.Header.Set("Access-Control-Request-Method", "PUT")
+		preflight.Header.Set("Access-Control-Request-Headers", "content-type")
+		res, err := http.DefaultClient.Do(preflight)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode >= 300 || res.Header.Get("Access-Control-Allow-Origin") == "" {
+			t.Fatalf("SeaweedFS preflight returned %d without usable CORS headers", res.StatusCode)
+		}
+		request, err := http.NewRequest(http.MethodPut, signed, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/zip")
+		res, err = http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatalf("Presigned SeaweedFS PUT returned HTTP %d", res.StatusCode)
+		}
+		payload := `{"display_name":"ZIP package","upload_id":"` + uploadID + `"}`
+		call(t, member, http.MethodPost, "/skills/confirm-upload", payload, 404)
+		skillID := id(t, call(t, owner, http.MethodPost, "/skills/confirm-upload", payload, 201), "id")
+		retry := id(t, call(t, owner, http.MethodPost, "/skills/confirm-upload", payload, 201), "id")
+		if skillID != retry {
+			t.Fatal("Confirming an upload twice returned different skills")
+		}
+		call(t, owner, http.MethodGet, "/skills/"+skillID+"/files", "", 200)
+		fileURL := id(t, call(t, owner, http.MethodGet, "/skills/"+skillID+"/files/reference/example%2Bnotes.txt", "", 200), "url")
+		checkDownload(t, fileURL)
+		call(t, member, http.MethodPost, agentPath+"/skills/"+skillID, "", 403)
+		call(t, owner, http.MethodPost, agentPath+"/skills/"+skillID, "", 201)
+		bundle := call(t, member, http.MethodGet, agentPath+"/skills/bundle", "", 200)
+		var files []struct{ Files []map[string]string }
+		if err := json.Unmarshal(bundle.Body.Bytes(), &files); err != nil || len(files) != 1 || len(files[0].Files) != 2 {
+			t.Fatalf("Invalid skill bundle: %v", err)
+		}
+		for _, file := range files[0].Files {
+			if file["rel_path"] == "reference/example+notes.txt" {
+				checkDownload(t, file["url"])
+			}
+		}
+		call(t, owner, http.MethodDelete, "/skills/"+skillID, "", 204)
+		call(t, owner, http.MethodGet, "/skills/"+skillID, "", 404)
+		call(t, owner, http.MethodPost, "/skills/confirm-upload", payload, 404)
+		cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			service.RunBlobCleanup(cleanupCtx)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		for {
+			exists, err := storage.exists(cleanupCtx, skillKey(owner, skillID)+"reference/example+notes.txt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !exists {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
+
+	t.Run("connector toolset and per-user credentials", func(t *testing.T) {
+		mcpServer := mcp.NewServer(&mcp.Implementation{Name: "Local test", Version: "1"}, nil)
+		mcp.AddTool(mcpServer, &mcp.Tool{Name: "echo"}, func(context.Context, *mcp.CallToolRequest, struct {
+			Text string `json:"text"`
+		}) (*mcp.CallToolResult, any, error) {
+			return nil, nil, nil
+		})
+		mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Test-Key") != "example-secret" {
+				w.WriteHeader(401)
+				return
+			}
+			mcpHTTP.ServeHTTP(w, r)
+		}))
+		t.Cleanup(target.Close)
+		out := call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+target.URL+
+			`","auth_type":"header","header_name":"X-Test-Key","header_prefix":"","secret":"example-secret","visibility":"ORG"}`, 201)
+		connectorID := id(t, out, "id")
+		if strings.Contains(out.Body.String(), "example-secret") || !strings.Contains(out.Body.String(), `"name":"echo"`) {
+			t.Fatal("Public connector response leaked a secret or omitted discovered tools")
+		}
+		row, err := db.MCPCredential.Query().Where(mcpcredential.McpConnectorIDEQ(connectorID)).
+			Select(mcpcredential.FieldSecretEncrypted).Only(ctx)
+		if err != nil || len(row.SecretEncrypted) == 0 || bytes.Contains(row.SecretEncrypted, []byte("example-secret")) {
+			t.Fatalf("Connector credential is not encrypted at rest: %v", err)
+		}
+		call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+target.URL+`","auth_type":"header"}`, 409)
+		linkPath := agentPath + "/connectors/" + connectorID
+		link := call(t, owner, http.MethodPut, linkPath, `{"enabled_tools":["first"]}`, 200)
+		replaced := call(t, owner, http.MethodPut, linkPath, `{"enabled_tools":["echo"]}`, 200)
+		if id(t, link, "created_at") != id(t, replaced, "created_at") {
+			t.Fatal("Updating a connector link changed its creation timestamp")
+		}
+		toolsetPath := "/internal" + agentPath + "/toolset"
+		tools := call(t, owner, http.MethodGet, toolsetPath, "", 200)
+		if !strings.Contains(tools.Body.String(), `"enabled_tools":["echo"]`) || strings.Contains(tools.Body.String(), "example-secret") {
+			t.Fatal("Worker toolset did not preserve its allowlist or exposed a credential")
+		}
+		missing := call(t, member, http.MethodGet, toolsetPath, "", 200)
+		if !strings.Contains(missing.Body.String(), "Not connected yet.") {
+			t.Fatal("Worker toolset failed to report the member's missing credential")
+		}
+		path := "/internal/connectors/" + connectorID + "/credential"
+		call(t, member, http.MethodPost, path, "", 409)
+		grant := call(t, owner, http.MethodPost, path, "", 200)
+		if id(t, grant, "header_value") != "example-secret" {
+			t.Fatal("Worker did not receive the acting user's connector credential")
+		}
+		call(t, owner, http.MethodPost, agentPath+"/duplicate", "", 201)
+		c.Builtins = []Builtin{{Key: "local-builtin", Name: "Local builtin", URL: target.URL}}
+		defer func() { c.Builtins = nil }()
+		for range 2 {
+			list := call(t, owner, http.MethodGet, "/mcp-connectors", "", 200)
+			if strings.Count(list.Body.String(), `"slug":"local-builtin"`) != 1 {
+				t.Fatal("Listing should provision exactly one built-in connector")
+			}
+		}
+	})
+
+	t.Run("OAuth discovery, callback and refresh", func(t *testing.T) {
+		var exchanged atomic.Int32
+		var pkce atomic.Value
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			originURL := "http://" + r.Host
+			switch r.URL.Path {
+			case "/mcp":
+				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+originURL+`/.well-known/oauth-protected-resource/mcp"`)
+				w.WriteHeader(401)
+			case "/.well-known/oauth-protected-resource/mcp":
+				respond(w, 200, map[string]any{"resource": originURL + "/mcp", "authorization_servers": []string{originURL}})
+			case "/.well-known/oauth-authorization-server":
+				respond(w, 200, map[string]any{"issuer": originURL, "authorization_endpoint": originURL + "/authorize", "token_endpoint": originURL + "/token", "registration_endpoint": originURL + "/register", "scopes_supported": []string{"read"}})
+			case "/register":
+				respond(w, 201, map[string]string{"client_id": "local-client"})
+			case "/token":
+				if err := r.ParseForm(); err != nil || r.Form.Get("client_id") != "local-client" || r.Form.Get("resource") != originURL+"/mcp" {
+					w.WriteHeader(400)
+					return
+				}
+				exchanged.Add(1)
+				if r.Form.Get("grant_type") == "refresh_token" && r.Form.Get("refresh_token") == "local-refresh" {
+					respond(w, 200, map[string]any{"access_token": "local-renewed", "expires_in": 3600})
+					return
+				}
+				sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+				if base64.RawURLEncoding.EncodeToString(sum[:]) != pkce.Load() {
+					w.WriteHeader(400)
+					return
+				}
+				respond(w, 200, map[string]any{"access_token": "local-token", "refresh_token": "local-refresh", "expires_in": 3600})
+			default:
+				w.WriteHeader(404)
+			}
+		}))
+		t.Cleanup(target.Close)
+		connID := id(t, call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local OAuth","url":"`+target.URL+`/mcp","auth_type":"oauth2"}`, 201), "id")
+		authURL := id(t, call(t, owner, http.MethodPost, "/mcp-connectors/"+connID+"/oauth/start", "", 200), "authorize_url")
+		authorize, err := url.Parse(authURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkce.Store(authorize.Query().Get("code_challenge"))
+		callback := callbackPath + "?state=" + url.QueryEscape(authorize.Query().Get("state")) + "&code=local-code&iss=" + url.QueryEscape(target.URL)
+		call(t, "", http.MethodGet, callback, "", 200)
+		call(t, "", http.MethodGet, callback, "", 400)
+		path := "/internal/connectors/" + connID + "/credential"
+		if grant := id(t, call(t, owner, http.MethodPost, path, "", 200), "header_value"); grant != "Bearer local-token" {
+			t.Fatal("OAuth callback did not store the access token")
+		}
+		if grant := id(t, call(t, owner, http.MethodPost, path+"?refresh=true", "", 200), "header_value"); grant != "Bearer local-renewed" || exchanged.Load() != 2 {
+			t.Fatal("Refresh did not return the renewed token or callback replay was accepted")
+		}
+	})
+}
+
+func checkDownload(t *testing.T, address string) {
+	t.Helper()
+	res, err := http.Get(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	content, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || string(content) != "example content" {
+		t.Fatalf("Presigned GET did not return the imported file: HTTP %d, %v", res.StatusCode, err)
+	}
+}
+
+func testTokenValidator(t *testing.T, subject string) (*auth.TokenValidator, string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, 200, map[string]any{"keys": []map[string]string{{"kid": "test", "kty": "RSA",
+			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
+	}))
+	t.Cleanup(jwks.Close)
+	validator, err := auth.NewTokenValidator(jwks.URL, "test-client", jwks.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{"sub": subject, "iss": jwks.URL, "aud": "test-client",
+		"exp": time.Now().Add(time.Minute).Unix(), "uid": "fixture", "azp": "test-client", "scope": "openid"})
+	token.Header["kid"] = "test"
+	encoded, err := token.SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return validator, encoded
+}

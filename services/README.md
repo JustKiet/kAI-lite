@@ -1,3 +1,4 @@
 # Services
 
 - [`svc-identity`](svc-identity/) handles workspace membership, invitations, profile settings, consent, and principal lookup. [Setup and HTTP API](../docs/identity.md)
+- [`svc-agent-mgmt`](svc-agent-mgmt/) manages agent configuration, SeaweedFS-backed skills, and MCP connectors. [Setup and HTTP API](../docs/agent.md)
