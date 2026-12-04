@@ -1,4 +1,4 @@
-package agent
+package skill
 
 import (
 	"context"
@@ -8,15 +8,18 @@ import (
 
 	entsql "entgo.io/ent/dialect/sql"
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/agent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/agentskill"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/blobdelete"
 	skilldb "github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/skill"
-	"github.com/gin-gonic/gin"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/access"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 )
 
 type skill struct {
-	Scope
+	access.Scope
 	ID           string    `json:"id"`
 	UserID       string    `json:"user_id"`
 	Name         string    `json:"name"`
@@ -30,25 +33,9 @@ type skill struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-func (s *Service) skillRoutes(router *gin.Engine) {
-	register(router, http.MethodGet, "/skills", s.secure(s.listSkills))
-	register(router, http.MethodPost, "/skills", s.secure(s.createSkill))
-	register(router, http.MethodPost, "/skills/upload-url", s.secure(s.uploadURL))
-	register(router, http.MethodPost, "/skills/confirm-upload", s.secure(s.confirmUpload))
-	register(router, http.MethodGet, "/skills/:skill_id", s.secure(s.getSkill))
-	register(router, http.MethodGet, "/skills/:skill_id/files", s.secure(s.skillFiles))
-	register(router, http.MethodGet, "/skills/:skill_id/files/*path", s.secure(s.skillFileURL))
-	register(router, http.MethodPatch, "/skills/:skill_id", s.secure(s.updateSkill))
-	register(router, http.MethodDelete, "/skills/:skill_id", s.secure(s.deleteSkill))
-	register(router, http.MethodGet, "/agents/:agent_id/skills", s.secure(s.agentSkills))
-	register(router, http.MethodGet, "/agents/:agent_id/skills/bundle", s.secure(s.skillBundle))
-	register(router, http.MethodPost, "/agents/:agent_id/skills/:skill_id", s.secure(s.enableSkill))
-	register(router, http.MethodDelete, "/agents/:agent_id/skills/:skill_id", s.secure(s.disableSkill))
-}
-
 func skillFromRow(row *ent.Skill) skill {
 	return skill{
-		Scope: Scope{Visibility: row.Visibility, OrganizationID: row.OrganizationID, GroupID: row.GroupID, Hidden: row.HiddenFromMembers},
+		Scope: access.Scope{Visibility: row.Visibility, OrganizationID: row.OrganizationID, GroupID: row.GroupID, Hidden: row.HiddenFromMembers},
 		ID:    row.ID, UserID: row.UserID, Name: row.Name, DisplayName: row.DisplayName, Description: row.Description,
 		BlobPrefix: row.BlobPrefix, AllowedTools: row.AllowedTools, SourceType: row.SourceType, SizeBytes: row.SizeBytes,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
@@ -62,20 +49,20 @@ func requireSkill(ctx context.Context, db *ent.Client, id string, p auth.Princip
 	}
 	row, err := query.Only(ctx)
 	if ent.IsNotFound(err) {
-		return skill{}, missing("Skill")
+		return skill{}, httpapi.Missing("Skill")
 	}
 	if err != nil {
 		return skill{}, err
 	}
 	item := skillFromRow(row)
-	return item, access("Skill", item.Scope, item.UserID, p, write)
+	return item, access.Check("Skill", item.Scope, item.UserID, p, write)
 }
 
 func uploadKey(user, id string) string { return "users/" + user + "/_skill_uploads/" + id + ".zip" }
 func skillKey(user, id string) string  { return "users/" + user + "/skills/" + id + "/" }
 
 func (s *Service) listSkills(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
-	rows, err := s.db.Skill.Query().Where(visibleResources(p, wants(r, "manageable"))).
+	rows, err := s.db.Skill.Query().Where(access.VisibleResources(p, common.Wants(r, "manageable"))).
 		Order(ent.Desc(skilldb.FieldCreatedAt), ent.Asc(skilldb.FieldID)).All(r.Context())
 	if err != nil {
 		return err
@@ -84,30 +71,30 @@ func (s *Service) listSkills(w http.ResponseWriter, r *http.Request, p auth.Prin
 	for _, row := range rows {
 		items = append(items, skillFromRow(row))
 	}
-	respond(w, 200, items)
+	httpapi.Respond(w, 200, items)
 	return nil
 }
 
 func (s *Service) createSkill(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	var input struct {
-		Scope
+		access.Scope
 		Name         *string  `json:"name"`
 		DisplayName  *string  `json:"display_name"`
 		Description  *string  `json:"description"`
 		Instructions *string  `json:"instructions"`
 		AllowedTools []string `json:"allowed_tools"`
 	}
-	if err := decode(w, r, &input); err != nil {
+	if err := httpapi.Decode(w, r, &input); err != nil {
 		return err
 	}
 	if input.Name == nil || input.DisplayName == nil || input.Description == nil || input.Instructions == nil {
-		return invalid("name, display_name, description and instructions are required")
+		return httpapi.Invalid("name, display_name, description and instructions are required")
 	}
 	md := frontmatter{*input.Name, *input.Description, input.AllowedTools}
 	if err := validateSkill(md.Name, *input.DisplayName, md.Description); err != nil {
 		return err
 	}
-	scope, err := resolveScope(input.Scope, p)
+	scope, err := access.ResolveScope(input.Scope, p)
 	if err != nil {
 		return err
 	}
@@ -115,18 +102,18 @@ func (s *Service) createSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if err != nil {
 		return err
 	}
-	item := newSkill(uid(), p.UserID, md, *input.DisplayName, "form", scope)
+	item := newSkill(common.UID(), p.UserID, md, *input.DisplayName, "form", scope)
 	err = withTx(s, r.Context(), func(tx *ent.Client) error {
 		return s.insertSkill(r.Context(), tx, &item, map[string][]byte{"SKILL.md": content})
 	})
 	if err == nil {
-		respond(w, 201, item)
+		httpapi.Respond(w, 201, item)
 	}
 	return err
 }
 
 func (s *Service) uploadURL(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
-	id := uid()
+	id := common.UID()
 	key := uploadKey(p.UserID, id)
 	url, err := s.cfg.Storage.signPut(r.Context(), key)
 	if err != nil {
@@ -134,30 +121,30 @@ func (s *Service) uploadURL(w http.ResponseWriter, r *http.Request, p auth.Princ
 	}
 	ctx := r.Context()
 	if err := withTx(s, ctx, func(tx *ent.Client) error {
-		if err := enqueueDelete(ctx, tx, key, false, utc().Add(time.Hour)); err != nil {
+		if err := enqueueDelete(ctx, tx, key, false, common.UTC().Add(time.Hour)); err != nil {
 			return err
 		}
 		return tx.SkillUpload.Create().SetID(key).Exec(ctx)
 	}); err != nil {
 		return err
 	}
-	respond(w, 201, map[string]string{"upload_url": url, "upload_id": id})
+	httpapi.Respond(w, 201, map[string]string{"upload_url": url, "upload_id": id})
 	return nil
 }
 
 func (s *Service) confirmUpload(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	var input struct {
-		Scope
+		access.Scope
 		UploadID    string  `json:"upload_id"`
 		DisplayName *string `json:"display_name"`
 	}
-	if err := decode(w, r, &input); err != nil {
+	if err := httpapi.Decode(w, r, &input); err != nil {
 		return err
 	}
 	if !uploadID.MatchString(input.UploadID) || input.DisplayName == nil {
-		return invalid("A valid upload_id and display_name are required")
+		return httpapi.Invalid("A valid upload_id and display_name are required")
 	}
-	scope, err := resolveScope(input.Scope, p)
+	scope, err := access.ResolveScope(input.Scope, p)
 	if err != nil {
 		return err
 	}
@@ -166,16 +153,16 @@ func (s *Service) confirmUpload(w http.ResponseWriter, r *http.Request, p auth.P
 	var item skill
 	err = withTx(s, ctx, func(tx *ent.Client) error {
 		// Cleanup and confirmation synchronize on the pending deletion row.
-		_, err := tx.BlobDelete.Query().Where(blobdelete.IDEQ(key), blobdelete.DeleteAfterGT(utc())).ForUpdate().Only(ctx)
+		_, err := tx.BlobDelete.Query().Where(blobdelete.IDEQ(key), blobdelete.DeleteAfterGT(common.UTC())).ForUpdate().Only(ctx)
 		if ent.IsNotFound(err) {
-			return missing("Upload")
+			return httpapi.Missing("Upload")
 		}
 		if err != nil {
 			return err
 		}
 		upload, err := tx.SkillUpload.Get(ctx, key)
 		if ent.IsNotFound(err) {
-			return missing("Upload")
+			return httpapi.Missing("Upload")
 		}
 		if err != nil {
 			return err
@@ -186,15 +173,15 @@ func (s *Service) confirmUpload(w http.ResponseWriter, r *http.Request, p auth.P
 			item = skillFromRow(existing)
 			return nil
 		case err == nil:
-			return missing("Upload")
+			return httpapi.Missing("Upload")
 		case !ent.IsNotFound(err):
 			return err
 		case upload.Confirmed:
-			return missing("Upload")
+			return httpapi.Missing("Upload")
 		}
 		data, err := s.cfg.Storage.get(ctx, key, s.cfg.UploadLimit)
 		if objectMissing(err) {
-			return missing("Upload")
+			return httpapi.Missing("Upload")
 		}
 		if err != nil {
 			return err
@@ -217,13 +204,13 @@ func (s *Service) confirmUpload(w http.ResponseWriter, r *http.Request, p auth.P
 		return tx.SkillUpload.UpdateOneID(key).SetConfirmed(true).Exec(ctx)
 	})
 	if err == nil {
-		respond(w, 201, item)
+		httpapi.Respond(w, 201, item)
 	}
 	return err
 }
 
-func newSkill(id, user string, md frontmatter, display, source string, scope Scope) skill {
-	now := utc()
+func newSkill(id, user string, md frontmatter, display, source string, scope access.Scope) skill {
+	now := common.UTC()
 	return skill{Scope: scope, ID: id, UserID: user, Name: md.Name, DisplayName: display, Description: md.Description,
 		BlobPrefix: skillKey(user, id), AllowedTools: md.AllowedTools, SourceType: source, CreatedAt: now, UpdatedAt: now}
 }
@@ -242,8 +229,8 @@ func (s *Service) insertSkill(ctx context.Context, tx *ent.Client, item *skill, 
 	}
 	// Reserve the name before writing any object. Failed puts roll back the row.
 	if err := create.Exec(ctx); err != nil {
-		if isDuplicate(err) {
-			return bad("You already have a skill with that name")
+		if httpapi.IsDuplicate(err) {
+			return httpapi.Bad("You already have a skill with that name")
 		}
 		return err
 	}
@@ -260,7 +247,9 @@ func (s *Service) cleanupFailedPrefix(ctx context.Context, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.cfg.Storage.removePrefix(ctx, key); err != nil {
-		s.log.Warn("Could not clean up incomplete skill objects")
+		if s.api.Logger != nil {
+			s.api.Logger.Warn("Could not clean up incomplete skill objects")
+		}
 	}
 }
 
@@ -274,7 +263,7 @@ func (s *Service) getSkill(w http.ResponseWriter, r *http.Request, p auth.Princi
 	if err != nil {
 		return err
 	}
-	respond(w, 200, struct {
+	httpapi.Respond(w, 200, struct {
 		skill
 		Markdown string `json:"skill_md"`
 	}{item, string(md)})
@@ -302,7 +291,7 @@ func (s *Service) skillFiles(w http.ResponseWriter, r *http.Request, p auth.Prin
 			files = append(files, file{rel, o.Size, o.LastModified})
 		}
 	}
-	respond(w, 200, files)
+	httpapi.Respond(w, 200, files)
 	return nil
 }
 
@@ -314,7 +303,7 @@ func (s *Service) skillFileURL(w http.ResponseWriter, r *http.Request, p auth.Pr
 	}
 	name := r.PathValue("path")
 	if !safePath(name) {
-		return invalid("Unsafe skill file path")
+		return httpapi.Invalid("Unsafe skill file path")
 	}
 	key := item.BlobPrefix + name
 	exists, err := s.cfg.Storage.exists(ctx, key)
@@ -322,11 +311,11 @@ func (s *Service) skillFileURL(w http.ResponseWriter, r *http.Request, p auth.Pr
 		return err
 	}
 	if !exists {
-		return missing("Skill file")
+		return httpapi.Missing("Skill file")
 	}
 	url, err := s.cfg.Storage.signGet(ctx, key, false)
 	if err == nil {
-		respond(w, 200, map[string]string{"url": url})
+		httpapi.Respond(w, 200, map[string]string{"url": url})
 	}
 	return err
 }
@@ -339,7 +328,7 @@ func (s *Service) updateSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 		AllowedTools []string `json:"allowed_tools"`
 		Hidden       *bool    `json:"hidden_from_members"`
 	}
-	if err := decode(w, r, &input); err != nil {
+	if err := httpapi.Decode(w, r, &input); err != nil {
 		return err
 	}
 	ctx := r.Context()
@@ -350,8 +339,8 @@ func (s *Service) updateSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if err != nil {
 			return err
 		}
-		if value(input.Hidden) && item.Visibility == auth.Personal {
-			return bad("Personal skills cannot be hidden")
+		if common.Value(input.Hidden) && item.Visibility == auth.Personal {
+			return httpapi.Bad("Personal skills cannot be hidden")
 		}
 		if input.DisplayName != nil {
 			item.DisplayName = *input.DisplayName
@@ -374,18 +363,18 @@ func (s *Service) updateSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 				return err
 			}
 			old := item.BlobPrefix
-			item.BlobPrefix = skillKey(item.UserID, item.ID+"-"+uid())
+			item.BlobPrefix = skillKey(item.UserID, item.ID+"-"+common.UID())
 			item.SizeBytes, err = s.writeSkillRevision(ctx, old, item.BlobPrefix, md)
 			if err != nil {
 				s.cleanupFailedPrefix(ctx, item.BlobPrefix)
 				return err
 			}
-			if err := enqueueDelete(ctx, tx, old, true, utc().Add(time.Hour)); err != nil {
+			if err := enqueueDelete(ctx, tx, old, true, common.UTC().Add(time.Hour)); err != nil {
 				s.cleanupFailedPrefix(ctx, item.BlobPrefix)
 				return err
 			}
 		}
-		item.UpdatedAt = utc()
+		item.UpdatedAt = common.UTC()
 		update := tx.Skill.UpdateOneID(item.ID).
 			SetDisplayName(item.DisplayName).SetDescription(item.Description).SetHiddenFromMembers(item.Hidden).
 			SetUpdatedAt(item.UpdatedAt).SetBlobPrefix(item.BlobPrefix).SetSizeBytes(item.SizeBytes)
@@ -395,7 +384,7 @@ func (s *Service) updateSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 		return update.Exec(ctx)
 	})
 	if err == nil {
-		respond(w, 200, item)
+		httpapi.Respond(w, 200, item)
 	}
 	return err
 }
@@ -417,7 +406,7 @@ func (s *Service) writeSkillRevision(ctx context.Context, old, next string, md [
 		}
 		total += int64(len(data))
 		if total > maxSkillBytes {
-			return 0, invalid("Updated skill exceeds the size limit")
+			return 0, httpapi.Invalid("Updated skill exceeds the size limit")
 		}
 		if err := s.cfg.Storage.put(ctx, next+rel, contentType(rel), data); err != nil {
 			return 0, err
@@ -436,10 +425,10 @@ func (s *Service) deleteSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if err := tx.Skill.DeleteOneID(item.ID).Exec(ctx); err != nil {
 			return err
 		}
-		return enqueueDelete(ctx, tx, item.BlobPrefix, true, utc())
+		return enqueueDelete(ctx, tx, item.BlobPrefix, true, common.UTC())
 	})
 	if err == nil {
-		respond(w, 204, nil)
+		httpapi.Respond(w, 204, nil)
 	}
 	return err
 }
@@ -462,7 +451,7 @@ func (s *Service) RunBlobCleanup(ctx context.Context) {
 			var deleted bool
 			op, cancel := context.WithTimeout(ctx, 15*time.Second)
 			err := withTx(s, op, func(tx *ent.Client) error {
-				job, err := tx.BlobDelete.Query().Where(blobdelete.DeleteAfterLTE(utc())).
+				job, err := tx.BlobDelete.Query().Where(blobdelete.DeleteAfterLTE(common.UTC())).
 					Order(ent.Asc(blobdelete.FieldDeleteAfter)).
 					ForUpdate(entsql.WithLockAction(entsql.SkipLocked)).First(op)
 				if ent.IsNotFound(err) {
@@ -477,7 +466,7 @@ func (s *Service) RunBlobCleanup(ctx context.Context) {
 					err = s.cfg.Storage.remove(op, job.ID)
 				}
 				if err != nil {
-					return tx.BlobDelete.UpdateOneID(job.ID).SetDeleteAfter(utc().Add(time.Minute)).Exec(op)
+					return tx.BlobDelete.UpdateOneID(job.ID).SetDeleteAfter(common.UTC().Add(time.Minute)).Exec(op)
 				}
 				deleted = true
 				return tx.BlobDelete.DeleteOneID(job.ID).Exec(op)
@@ -497,7 +486,7 @@ func (s *Service) RunBlobCleanup(ctx context.Context) {
 
 func (s *Service) linkedSkills(r *http.Request, p auth.PrincipalRecord) ([]skill, error) {
 	ctx := r.Context()
-	a, err := requireAgent(ctx, s.db, r.PathValue("agent_id"), p, false)
+	a, err := agent.Require(ctx, s.db, r.PathValue("agent_id"), p, false)
 	if err != nil {
 		return nil, err
 	}
@@ -519,7 +508,7 @@ func (s *Service) linkedSkills(r *http.Request, p auth.PrincipalRecord) ([]skill
 func (s *Service) agentSkills(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	items, err := s.linkedSkills(r, p)
 	if err == nil {
-		respond(w, 200, items)
+		httpapi.Respond(w, 200, items)
 	}
 	return err
 }
@@ -529,7 +518,7 @@ func (s *Service) skillBundle(w http.ResponseWriter, r *http.Request, p auth.Pri
 	if err != nil {
 		return err
 	}
-	service, err := s.cfg.Auth.Service(r)
+	service, err := s.api.Auth.Service(r)
 	useWorkerEndpoint := err == nil && service.UserID != nil && r.Header.Get("Authorization") == ""
 	ctx := r.Context()
 	result := make([]map[string]any, 0, len(items))
@@ -552,14 +541,14 @@ func (s *Service) skillBundle(w http.ResponseWriter, r *http.Request, p auth.Pri
 		}
 		result = append(result, map[string]any{"name": item.Name, "display_name": item.DisplayName, "updated_at": item.UpdatedAt, "files": files})
 	}
-	respond(w, 200, result)
+	httpapi.Respond(w, 200, result)
 	return nil
 }
 
 func (s *Service) enableSkill(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
 	err := withTx(s, ctx, func(tx *ent.Client) error {
-		a, err := requireAgent(ctx, tx, r.PathValue("agent_id"), p, true)
+		a, err := agent.Require(ctx, tx, r.PathValue("agent_id"), p, true)
 		if err != nil {
 			return err
 		}
@@ -567,11 +556,11 @@ func (s *Service) enableSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 		if err != nil {
 			return err
 		}
-		return tx.AgentSkill.Create().SetAgentConfigID(a.ID).SetSkillID(item.ID).SetEnabledAt(utc()).
+		return tx.AgentSkill.Create().SetAgentConfigID(a.ID).SetSkillID(item.ID).SetEnabledAt(common.UTC()).
 			OnConflict(entsql.ConflictColumns(agentskill.FieldAgentConfigID, agentskill.FieldSkillID), entsql.DoNothing()).Exec(ctx)
 	})
 	if err == nil {
-		respond(w, 201, map[string]string{"status": "enabled"})
+		httpapi.Respond(w, 201, map[string]string{"status": "enabled"})
 	}
 	return err
 }
@@ -579,7 +568,7 @@ func (s *Service) enableSkill(w http.ResponseWriter, r *http.Request, p auth.Pri
 func (s *Service) disableSkill(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
 	err := withTx(s, ctx, func(tx *ent.Client) error {
-		a, err := requireAgent(ctx, tx, r.PathValue("agent_id"), p, true)
+		a, err := agent.Require(ctx, tx, r.PathValue("agent_id"), p, true)
 		if err != nil {
 			return err
 		}
@@ -587,7 +576,7 @@ func (s *Service) disableSkill(w http.ResponseWriter, r *http.Request, p auth.Pr
 		return err
 	})
 	if err == nil {
-		respond(w, 204, nil)
+		httpapi.Respond(w, 204, nil)
 	}
 	return err
 }

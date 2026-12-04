@@ -1,4 +1,4 @@
-package agent
+package mcpconnector
 
 import (
 	"bytes"
@@ -25,6 +25,8 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpoauthclient"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/oauthflow"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 )
 
 const (
@@ -63,7 +65,9 @@ type serverMetadata struct {
 	ClientMetadata bool     `json:"client_id_metadata_document_supported"`
 }
 
-func oauthUpstream(message string) error { return httpError{502, message} }
+func oauthUpstream(message string) error {
+	return httpapi.HTTPError{Status: 502, Message: message}
+}
 
 func (c *ConnectorConfig) metadataURL() string {
 	if strings.HasPrefix(c.PublicURL, "https://") {
@@ -83,12 +87,12 @@ func (c *ConnectorConfig) registrationPayload(name string) map[string]any {
 func (s *Service) clientMetadata(w http.ResponseWriter, r *http.Request) {
 	meta := s.cfg.Connectors.metadataURL()
 	if meta == "" {
-		s.failure(w, r, missing("Client metadata"))
+		s.api.Failure(w, r, httpapi.Missing("Client metadata"))
 		return
 	}
 	payload := s.cfg.Connectors.registrationPayload("LLM Platform")
 	payload["client_id"] = meta
-	respond(w, 200, payload)
+	httpapi.Respond(w, 200, payload)
 }
 
 func (c *ConnectorConfig) requestJSON(ctx context.Context, client *http.Client, method, address, contentType string, data io.Reader, dest any) error {
@@ -221,11 +225,11 @@ func (c *ConnectorConfig) registerOAuth(ctx context.Context, db *ent.Client, con
 	if !ent.IsNotFound(err) {
 		return record, err
 	}
-	resource, err := c.policy.check(ctx, value(conn.URL))
+	resource, err := c.policy.check(ctx, common.Value(conn.URL))
 	if err != nil {
 		return record, err
 	}
-	meta, scopes, err := c.discoverOAuth(ctx, resource, value(conn.Transport))
+	meta, scopes, err := c.discoverOAuth(ctx, resource, common.Value(conn.Transport))
 	if err != nil {
 		return record, err
 	}
@@ -237,7 +241,7 @@ func (c *ConnectorConfig) registerOAuth(ctx context.Context, db *ent.Client, con
 		record.ClientID = c.metadataURL()
 	}
 	if record.ClientID == "" && meta.Registration != "" {
-		payload := c.registrationPayload("LLM Platform (" + value(conn.Name) + ")")
+		payload := c.registrationPayload("LLM Platform (" + common.Value(conn.Name) + ")")
 		requested := conn.Scopes
 		if len(requested) == 0 {
 			requested = scopes
@@ -269,8 +273,8 @@ func (c *ConnectorConfig) registerOAuth(ctx context.Context, db *ent.Client, con
 	if err != nil {
 		return record, err
 	}
-	now := utc()
-	create := db.MCPOAuthClient.Create().SetID(uid()).SetMcpConnectorID(conn.ID).
+	now := common.UTC()
+	create := db.MCPOAuthClient.Create().SetID(common.UID()).SetMcpConnectorID(conn.ID).
 		SetIssuer(record.Issuer).SetAuthorizationEndpoint(record.Authorization).SetTokenEndpoint(record.Token).
 		SetNillableRegistrationEndpoint(record.Registration).SetClientID(record.ClientID).
 		SetServerMetadata(metadata).SetCreatedAt(now).SetUpdatedAt(now)
@@ -306,14 +310,14 @@ func (s *Service) startOAuth(w http.ResponseWriter, r *http.Request, p auth.Prin
 	cfg := s.cfg.Connectors
 	returnTo := r.URL.Query().Get("return_to")
 	if len(returnTo) > 500 {
-		return invalid("return_to is too long")
+		return httpapi.Invalid("return_to is too long")
 	}
 	var authorizationURL string
 	err := withTx(s, ctx, func(tx *ent.Client) error {
 		id := r.PathValue("connector_id")
 		if _, err := tx.MCPConnector.Query().Where(mcpconnector.IDEQ(id)).ForUpdate().OnlyID(ctx); err != nil {
 			if ent.IsNotFound(err) {
-				return missing("Connector")
+				return httpapi.Missing("Connector")
 			}
 			return err
 		}
@@ -321,8 +325,8 @@ func (s *Service) startOAuth(w http.ResponseWriter, r *http.Request, p auth.Prin
 		if err != nil {
 			return err
 		}
-		if value(conn.AuthType) != "oauth2" {
-			return conflict("This connector does not use OAuth")
+		if common.Value(conn.AuthType) != "oauth2" {
+			return httpapi.Conflict("This connector does not use OAuth")
 		}
 		record, err := cfg.registerOAuth(ctx, tx, conn)
 		if err != nil {
@@ -341,12 +345,12 @@ func (s *Service) startOAuth(w http.ResponseWriter, r *http.Request, p auth.Prin
 		if len(scopes) == 0 {
 			scopes = record.Scopes
 		}
-		flow := oauthFlow{p.UserID, conn.ID, value(conn.URL), record.Issuer, record.ClientID, encrypted, scopes, returnTo}
+		flow := oauthFlow{p.UserID, conn.ID, common.Value(conn.URL), record.Issuer, record.ClientID, encrypted, scopes, returnTo}
 		data, err := json.Marshal(flow)
 		if err != nil {
 			return err
 		}
-		now := utc()
+		now := common.UTC()
 		if _, err := tx.OAuthFlow.Delete().Where(oauthflow.ExpiresAtLT(now)).Exec(ctx); err != nil {
 			return err
 		}
@@ -370,7 +374,7 @@ func (s *Service) startOAuth(w http.ResponseWriter, r *http.Request, p auth.Prin
 		return nil
 	})
 	if err == nil {
-		respond(w, 200, map[string]string{"authorize_url": authorizationURL})
+		httpapi.Respond(w, 200, map[string]string{"authorize_url": authorizationURL})
 	}
 	return err
 }
@@ -444,7 +448,7 @@ func (s *Service) consumeOAuthFlow(ctx context.Context, state string) (oauthFlow
 		return oauthFlow{}, err
 	}
 	// Commit consumption before examining the callback or contacting the provider.
-	if !row.ExpiresAt.After(utc()) {
+	if !row.ExpiresAt.After(common.UTC()) {
 		return oauthFlow{}, errors.New("OAuth state expired")
 	}
 	var flow oauthFlow
@@ -453,7 +457,7 @@ func (s *Service) consumeOAuthFlow(ctx context.Context, state string) (oauthFlow
 }
 
 func (s *Service) finishOAuth(ctx context.Context, flow oauthFlow, code string) error {
-	p, err := s.cfg.Auth.Resolver.ByUserID(ctx, flow.UserID)
+	p, err := s.api.Auth.Resolver.ByUserID(ctx, flow.UserID)
 	if err != nil {
 		return err
 	}
@@ -467,15 +471,15 @@ func (s *Service) finishOAuth(ctx context.Context, flow oauthFlow, code string) 
 		if err != nil {
 			return err
 		}
-		if value(conn.AuthType) != "oauth2" || value(conn.URL) != flow.Resource {
-			return conflict("Connector settings changed during authorization")
+		if common.Value(conn.AuthType) != "oauth2" || common.Value(conn.URL) != flow.Resource {
+			return httpapi.Conflict("Connector settings changed during authorization")
 		}
 		record, err := getOAuthClient(ctx, tx, id)
 		if err != nil {
 			return err
 		}
 		if record.Issuer != flow.Issuer || record.ClientID != flow.ClientID {
-			return conflict("Connector registration changed during authorization")
+			return httpapi.Conflict("Connector registration changed during authorization")
 		}
 		verifier, err := cfg.decrypt(flow.Verifier)
 		if err != nil {
@@ -528,7 +532,7 @@ func (c *ConnectorConfig) storeTokens(ctx context.Context, db *ent.Client, id, u
 	if err != nil {
 		return err
 	}
-	now := utc()
+	now := common.UTC()
 	var expires *time.Time
 	seconds, err := strconv.ParseFloat(strings.Trim(string(token.Expires), `"`), 64)
 	if err == nil && seconds >= 0 && seconds < 315360000 {
@@ -537,7 +541,7 @@ func (c *ConnectorConfig) storeTokens(ctx context.Context, db *ent.Client, id, u
 	if token.Scopes != nil {
 		scopes = strings.Fields(*token.Scopes)
 	}
-	create := db.MCPCredential.Create().SetID(uid()).SetMcpConnectorID(id).SetUserID(user).
+	create := db.MCPCredential.Create().SetID(common.UID()).SetMcpConnectorID(id).SetUserID(user).
 		SetAccessTokenEncrypted(access).SetNillableTokenExpiresAt(expires).
 		SetIsActive(true).SetStatus("ok").SetCreatedAt(now).SetUpdatedAt(now).SetLastUsedAt(now)
 	if refresh != nil {
@@ -569,40 +573,40 @@ func (c *ConnectorConfig) storeTokens(ctx context.Context, db *ent.Client, id, u
 
 func (s *Service) credentialGrant(ctx context.Context, id string, p auth.PrincipalRecord, force bool) (credentialHeader, error) {
 	cfg := s.cfg.Connectors
-	requested := utc()
+	requested := common.UTC()
 	var grant credentialHeader
 	var needsReconnect bool
 	err := withTx(s, ctx, func(tx *ent.Client) error {
 		row, err := tx.MCPConnector.Query().Where(mcpconnector.IDEQ(id)).ForShare().Only(ctx)
 		if ent.IsNotFound(err) || (err == nil && (row.IsBuiltin || row.AuthType == "none")) {
-			return missing("Credential")
+			return httpapi.Missing("Credential")
 		}
 		if err != nil {
 			return err
 		}
 		conn := connectorFromRow(row)
 		if _, err := cfg.policy.check(ctx, row.URL); err != nil {
-			return conflict("Connector address is not permitted")
+			return httpapi.Conflict("Connector address is not permitted")
 		}
 		cred, err := tx.MCPCredential.Query().
 			Where(mcpcredential.McpConnectorIDEQ(id), mcpcredential.UserIDEQ(p.UserID)).ForUpdate().Only(ctx)
 		if ent.IsNotFound(err) || (err == nil && !cred.IsActive) {
-			return conflict("Not connected")
+			return httpapi.Conflict("Not connected")
 		}
 		if err != nil {
 			return err
 		}
 		var secret string
 		name, prefix := conn.headers()
-		if value(conn.AuthType) == "header" {
+		if common.Value(conn.AuthType) == "header" {
 			if len(cred.SecretEncrypted) == 0 {
-				return conflict("Not connected")
+				return httpapi.Conflict("Not connected")
 			}
 			secret, err = cfg.decrypt(cred.SecretEncrypted)
 		} else {
 			name, prefix = "Authorization", "Bearer "
 			if len(cred.AccessTokenEncrypted) == 0 {
-				return conflict("Not connected")
+				return httpapi.Conflict("Not connected")
 			}
 			expiring := cred.TokenExpiresAt != nil && time.Until(*cred.TokenExpiresAt) < time.Minute
 			if expiring || (force && (cred.LastUsedAt == nil || cred.LastUsedAt.Before(requested))) {
@@ -622,13 +626,13 @@ func (s *Service) credentialGrant(ctx context.Context, id string, p auth.Princip
 			return err
 		}
 		if !validHeaderValue(prefix+secret) || !headerToken.MatchString(name) || slices.Contains(reservedHeaders, strings.ToLower(name)) {
-			return conflict("Stored connector header is invalid")
+			return httpapi.Conflict("Stored connector header is invalid")
 		}
 		grant = credentialHeader{Name: name, Value: prefix + secret, secret: secret}
 		return nil
 	})
 	if err == nil && needsReconnect {
-		err = conflict("The connection expired. Reconnect the connector.")
+		err = httpapi.Conflict("The connection expired. Reconnect the connector.")
 	}
 	return grant, err
 }
@@ -637,7 +641,7 @@ func (c *ConnectorConfig) refreshOAuth(ctx context.Context, db *ent.Client, conn
 	invalidate := func() (string, error) {
 		err := db.MCPCredential.Update().Where(mcpcredential.McpConnectorIDEQ(conn.ID), mcpcredential.UserIDEQ(user)).
 			SetIsActive(false).SetStatus("unauthorized").
-			SetLastError("OAuth refresh failed. Reconnect the connector.").SetUpdatedAt(utc()).Exec(ctx)
+			SetLastError("OAuth refresh failed. Reconnect the connector.").SetUpdatedAt(common.UTC()).Exec(ctx)
 		return "", err
 	}
 	if len(sealed) == 0 {
@@ -654,7 +658,7 @@ func (c *ConnectorConfig) refreshOAuth(ctx context.Context, db *ent.Client, conn
 	if err != nil {
 		return "", err
 	}
-	data, err := c.exchange(ctx, record, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {value(conn.URL)}})
+	data, err := c.exchange(ctx, record, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {common.Value(conn.URL)}})
 	if err != nil {
 		var status oauthStatus
 		if errors.As(err, &status) && (status.status == 400 || status.status == 401 || status.status == 403) {

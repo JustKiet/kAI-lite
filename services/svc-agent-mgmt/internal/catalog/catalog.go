@@ -1,4 +1,4 @@
-package agent
+package catalog
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 )
 
 type Model struct {
@@ -44,11 +46,11 @@ func NewCatalog(defaultID string) *Catalog {
 
 var effortLevels = []string{"none", "low", "medium", "high", "xhigh", "max"}
 
-func validEffort(e string) bool { return slices.Contains(effortLevels, e) }
+func ValidEffort(e string) bool { return slices.Contains(effortLevels, e) }
 
-func (c *Catalog) validate(id string, checkName bool, effort *string) error {
-	if effort != nil && !validEffort(*effort) {
-		return invalid("Unknown reasoning_effort")
+func (c *Catalog) Validate(id string, checkName bool, effort *string) error {
+	if effort != nil && !ValidEffort(*effort) {
+		return httpapi.Invalid("Unknown reasoning_effort")
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -58,18 +60,18 @@ func (c *Catalog) validate(id string, checkName bool, effort *string) error {
 	for _, m := range c.models {
 		if m.ID == id {
 			if effort != nil && !slices.Contains(m.Efforts, *effort) {
-				return bad("The selected model does not support this reasoning_effort")
+				return httpapi.Bad("The selected model does not support this reasoning_effort")
 			}
 			return nil
 		}
 	}
 	if checkName {
-		return invalid("Unknown model_name. Call GET /models for the catalog.")
+		return httpapi.Invalid("Unknown model_name. Call GET /models for the catalog.")
 	}
 	return nil
 }
 
-func (c *Catalog) serve(w http.ResponseWriter, _ *http.Request) {
+func (c *Catalog) Serve(w http.ResponseWriter, _ *http.Request) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var defaultID *string
@@ -82,7 +84,7 @@ func (c *Catalog) serve(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
-	respond(w, 200, map[string]any{"models": c.models, "default_model_id": defaultID})
+	httpapi.Respond(w, 200, map[string]any{"models": c.models, "default_model_id": defaultID})
 }
 
 func parseModel(name string, info map[string]json.RawMessage) (Model, bool, bool) {

@@ -1,4 +1,4 @@
-package agent
+package skill
 
 import (
 	"archive/zip"

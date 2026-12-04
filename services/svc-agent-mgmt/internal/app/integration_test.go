@@ -1,4 +1,4 @@
-package agent
+package app
 
 import (
 	"archive/zip"
@@ -23,13 +23,22 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/catalog"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
+	skilldb "github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/skill"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/mcpconnector"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/database"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/skill"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type testResolver map[string]auth.PrincipalRecord
+
+func ptr[T any](v T) *T { return &v }
 
 func (p testResolver) BySubject(ctx context.Context, id string) (auth.PrincipalRecord, error) {
 	return p.ByUserID(ctx, id)
@@ -49,7 +58,7 @@ func agentTestDB(t *testing.T, dsn string) *ent.Client {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { admin.Close() })
-	name := "test_agent_" + strings.ReplaceAll(uid(), "-", "")
+	name := "test_agent_" + strings.ReplaceAll(common.UID(), "-", "")
 	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +70,7 @@ func agentTestDB(t *testing.T, dsn string) *ent.Client {
 	q := u.Query()
 	q.Set("search_path", name)
 	u.RawQuery = q.Encode()
-	db, err := Open(ctx, u.String())
+	db, err := database.Open(ctx, u.String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,32 +85,32 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 	}
 	ctx := context.Background()
 	db := agentTestDB(t, dsn)
-	storage, err := NewStorage(endpoint, endpoint, endpoint, os.Getenv("AGENT_TEST_S3_BUCKET"), "us-east-1", os.Getenv("AGENT_TEST_S3_ACCESS_KEY"), os.Getenv("AGENT_TEST_S3_SECRET_KEY"))
+	storage, err := skill.NewStorage(endpoint, endpoint, endpoint, os.Getenv("AGENT_TEST_S3_BUCKET"), "us-east-1", os.Getenv("AGENT_TEST_S3_ACCESS_KEY"), os.Getenv("AGENT_TEST_S3_SECRET_KEY"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := storage.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
-	owner, member := uid(), uid()
-	t.Cleanup(func() { _ = storage.removePrefix(ctx, "users/"+owner+"/") })
+	owner, member := common.UID(), common.UID()
+	t.Cleanup(func() { _ = storage.RemovePrefix(ctx, "users/"+owner+"/") })
 	signer, err := auth.NewServiceIdentity("svc-agent-worker", strings.Repeat("k", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := NewConnectorConfig(base64.URLEncoding.EncodeToString(make([]byte, 32)), "http://localhost:8002", []string{"127.0.0.1"})
+	c, err := mcpconnector.NewConnectorConfig(base64.URLEncoding.EncodeToString(make([]byte, 32)), "http://localhost:8002", []string{"127.0.0.1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.Identity = signer
-	org := uid()
+	org := common.UID()
 	validator, bearer := testTokenValidator(t, owner)
 	service := New(db, Config{
 		Auth: auth.Authenticator{Tokens: validator, Identity: signer, Resolver: testResolver{
 			owner:  {UserID: owner, OrganizationID: &org, OrgRole: ptr(auth.OrgAdmin)},
 			member: {UserID: member, OrganizationID: &org, OrgRole: ptr(auth.Member)},
 		}},
-		Storage: storage, Catalog: NewCatalog("gpt-4o-mini"), Connectors: c, UploadLimit: 50 << 20,
+		Storage: storage, Catalog: catalog.NewCatalog("gpt-4o-mini"), Connectors: c, UploadLimit: 50 << 20,
 		Origins: []string{"http://localhost:1420"},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	handler := service.Handler()
@@ -229,6 +238,11 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		if skillID != retry {
 			t.Fatal("Confirming an upload twice returned different skills")
 		}
+		skillRow, err := db.Skill.Query().Where(skilldb.IDEQ(skillID)).Only(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blobPrefix := skillRow.BlobPrefix
 		call(t, owner, http.MethodGet, "/skills/"+skillID+"/files", "", 200)
 		fileURL := id(t, call(t, owner, http.MethodGet, "/skills/"+skillID+"/files/reference/example%2Bnotes.txt", "", 200), "url")
 		checkDownload(t, fileURL)
@@ -259,7 +273,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 			<-done
 		}()
 		for {
-			exists, err := storage.exists(cleanupCtx, skillKey(owner, skillID)+"reference/example+notes.txt")
+			exists, err := storage.Exists(cleanupCtx, blobPrefix+"reference/example+notes.txt")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -320,7 +334,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 			t.Fatal("Worker did not receive the acting user's connector credential")
 		}
 		call(t, owner, http.MethodPost, agentPath+"/duplicate", "", 201)
-		c.Builtins = []Builtin{{Key: "local-builtin", Name: "Local builtin", URL: target.URL}}
+		c.Builtins = []mcpconnector.Builtin{{Key: "local-builtin", Name: "Local builtin", URL: target.URL}}
 		defer func() { c.Builtins = nil }()
 		for range 2 {
 			list := call(t, owner, http.MethodGet, "/mcp-connectors", "", 200)
@@ -340,11 +354,11 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+originURL+`/.well-known/oauth-protected-resource/mcp"`)
 				w.WriteHeader(401)
 			case "/.well-known/oauth-protected-resource/mcp":
-				respond(w, 200, map[string]any{"resource": originURL + "/mcp", "authorization_servers": []string{originURL}})
+				httpapi.Respond(w, 200, map[string]any{"resource": originURL + "/mcp", "authorization_servers": []string{originURL}})
 			case "/.well-known/oauth-authorization-server":
-				respond(w, 200, map[string]any{"issuer": originURL, "authorization_endpoint": originURL + "/authorize", "token_endpoint": originURL + "/token", "registration_endpoint": originURL + "/register", "scopes_supported": []string{"read"}})
+				httpapi.Respond(w, 200, map[string]any{"issuer": originURL, "authorization_endpoint": originURL + "/authorize", "token_endpoint": originURL + "/token", "registration_endpoint": originURL + "/register", "scopes_supported": []string{"read"}})
 			case "/register":
-				respond(w, 201, map[string]string{"client_id": "local-client"})
+				httpapi.Respond(w, 201, map[string]string{"client_id": "local-client"})
 			case "/token":
 				if err := r.ParseForm(); err != nil || r.Form.Get("client_id") != "local-client" || r.Form.Get("resource") != originURL+"/mcp" {
 					w.WriteHeader(400)
@@ -352,7 +366,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 				}
 				exchanged.Add(1)
 				if r.Form.Get("grant_type") == "refresh_token" && r.Form.Get("refresh_token") == "local-refresh" {
-					respond(w, 200, map[string]any{"access_token": "local-renewed", "expires_in": 3600})
+					httpapi.Respond(w, 200, map[string]any{"access_token": "local-renewed", "expires_in": 3600})
 					return
 				}
 				sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
@@ -360,7 +374,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 					w.WriteHeader(400)
 					return
 				}
-				respond(w, 200, map[string]any{"access_token": "local-token", "refresh_token": "local-refresh", "expires_in": 3600})
+				httpapi.Respond(w, 200, map[string]any{"access_token": "local-token", "refresh_token": "local-refresh", "expires_in": 3600})
 			default:
 				w.WriteHeader(404)
 			}
@@ -406,7 +420,7 @@ func testTokenValidator(t *testing.T, subject string) (*auth.TokenValidator, str
 		t.Fatal(err)
 	}
 	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(w, 200, map[string]any{"keys": []map[string]string{{"kid": "test", "kty": "RSA",
+		httpapi.Respond(w, 200, map[string]any{"keys": []map[string]string{{"kid": "test", "kty": "RSA",
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()), "e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes())}}})
 	}))
 	t.Cleanup(jwks.Close)

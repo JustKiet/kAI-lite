@@ -1,4 +1,4 @@
-package agent
+package mcpconnector
 
 import (
 	"context"
@@ -13,6 +13,8 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpconnector"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -49,7 +51,7 @@ func (o *observeChallenge) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func (s *Service) inspectConnector(ctx context.Context, c connector, user, secret string) probeResult {
-	started := utc()
+	started := common.UTC()
 	result := probeResult{Status: "unreachable", SuggestedAuth: "none", Tools: []toolInfo{}, started: started}
 	timeout := 12 * time.Second
 	if c.Builtin {
@@ -65,11 +67,11 @@ func (s *Service) inspectConnector(ctx context.Context, c connector, user, secre
 		u, err = policy.parse(s.builtinURL(c))
 		name, valueToSend = auth.IdentityHeader, s.cfg.Connectors.Identity.Mint(user)
 	} else {
-		u, err = policy.check(ctx, value(c.URL))
+		u, err = policy.check(ctx, common.Value(c.URL))
 		if secret != "" {
 			var prefix string
 			name, prefix = c.headers()
-			if value(c.AuthType) == "oauth2" {
+			if common.Value(c.AuthType) == "oauth2" {
 				name, prefix = "Authorization", "Bearer "
 			}
 			valueToSend = prefix + secret
@@ -88,7 +90,7 @@ func (s *Service) inspectConnector(ctx context.Context, c connector, user, secre
 	observer := &observeChallenge{RoundTripper: client.Transport}
 	client.Transport = observer
 	var transport mcp.Transport = &mcp.StreamableClientTransport{Endpoint: u.String(), HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: 1 << 20}
-	if value(c.Transport) == "sse" {
+	if common.Value(c.Transport) == "sse" {
 		transport = &mcp.SSEClientTransport{Endpoint: u.String(), HTTPClient: client, MaxEventSize: 1 << 20}
 	}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "kAI Desktop", Version: "1"}, nil).Connect(ctx, transport, nil)
@@ -98,7 +100,7 @@ func (s *Service) inspectConnector(ctx context.Context, c connector, user, secre
 		if observer.status == 401 || observer.status == 403 {
 			result.Status, result.RequiresAuth, result.SuggestedAuth = "unauthorized", true, "header"
 			challenge := strings.ToLower(observer.challenge)
-			if strings.Contains(challenge, "resource_metadata") || value(c.AuthType) == "oauth2" {
+			if strings.Contains(challenge, "resource_metadata") || common.Value(c.AuthType) == "oauth2" {
 				result.SuggestedAuth = "oauth2"
 			}
 			if matches := challengeScope.FindStringSubmatch(observer.challenge); len(matches) > 1 {
@@ -152,16 +154,16 @@ func (s *Service) probeConnector(w http.ResponseWriter, r *http.Request, p auth.
 		connectorFields
 		Secret string `json:"secret"`
 	}
-	if err := decode(w, r, &input); err != nil {
+	if err := httpapi.Decode(w, r, &input); err != nil {
 		return err
 	}
 	if err := s.validateConnector(r.Context(), &input.connectorFields); err != nil {
 		return err
 	}
-	if len(input.Secret) > 8192 || !validHeaderValue(input.Secret) || (input.Secret != "" && value(input.AuthType) != "header") {
-		return invalid("Invalid probe credential")
+	if len(input.Secret) > 8192 || !validHeaderValue(input.Secret) || (input.Secret != "" && common.Value(input.AuthType) != "header") {
+		return httpapi.Invalid("Invalid probe credential")
 	}
-	respond(w, 200, s.inspectConnector(r.Context(), connector{connectorFields: input.connectorFields}, p.UserID, input.Secret))
+	httpapi.Respond(w, 200, s.inspectConnector(r.Context(), connector{connectorFields: input.connectorFields}, p.UserID, input.Secret))
 	return nil
 }
 
@@ -172,13 +174,13 @@ func (s *Service) testConnector(w http.ResponseWriter, r *http.Request, p auth.P
 		return err
 	}
 	var secret string
-	if value(c.AuthType) != "none" && !c.Builtin {
+	if common.Value(c.AuthType) != "none" && !c.Builtin {
 		grant, err := s.credentialGrant(ctx, c.ID, p, false)
 		if err == nil {
 			secret = grant.secret
 		} else {
-			var problem httpError
-			if !errors.As(err, &problem) || problem.status != 409 {
+			var problem httpapi.HTTPError
+			if !errors.As(err, &problem) || problem.Status != 409 {
 				return err
 			}
 		}
@@ -187,7 +189,7 @@ func (s *Service) testConnector(w http.ResponseWriter, r *http.Request, p auth.P
 	if err := s.recordProbe(ctx, &c, p.UserID, result); err != nil {
 		return err
 	}
-	respond(w, 200, result)
+	httpapi.Respond(w, 200, result)
 	return nil
 }
 
@@ -208,7 +210,7 @@ func (s *Service) recordProbe(ctx context.Context, c *connector, user string, re
 			}
 			c.Tools, c.Fetched = result.Tools, &result.started
 		}
-		if c.Builtin || value(c.AuthType) == "none" {
+		if c.Builtin || common.Value(c.AuthType) == "none" {
 			return nil
 		}
 		update := tx.MCPCredential.Update().Where(

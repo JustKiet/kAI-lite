@@ -1,4 +1,4 @@
-package agent
+package mcpconnector
 
 import (
 	"context"
@@ -9,9 +9,12 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/agent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/agentmcpconnector"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpconnector"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 )
 
 type connectorLink struct {
@@ -37,7 +40,7 @@ func connectorLinks(ctx context.Context, db *ent.Client, id string) ([]connector
 }
 
 func putConnectorLink(ctx context.Context, db *ent.Client, agentID, connectorID string, tools []string) (time.Time, error) {
-	create := db.AgentMCPConnector.Create().SetAgentConfigID(agentID).SetMcpConnectorID(connectorID).SetCreatedAt(utc())
+	create := db.AgentMCPConnector.Create().SetAgentConfigID(agentID).SetMcpConnectorID(connectorID).SetCreatedAt(common.UTC())
 	if tools != nil {
 		create.SetEnabledTools(tools)
 	}
@@ -68,7 +71,7 @@ func (s *Service) copyConnectors(ctx context.Context, db *ent.Client, from, to s
 	}
 	for _, link := range links {
 		c := link.Connector
-		if !auth.CanSee(c.Scope.resource(c.OwnerID), p) || (c.Builtin && s.builtinURL(c) == "") {
+		if !auth.CanSee(c.Scope.Resource(c.OwnerID), p) || (c.Builtin && s.builtinURL(c) == "") {
 			continue
 		}
 		if _, err := putConnectorLink(ctx, db, to, c.ID, link.Tools); err != nil {
@@ -80,7 +83,7 @@ func (s *Service) copyConnectors(ctx context.Context, db *ent.Client, from, to s
 
 func (s *Service) listAgentConnectors(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
-	a, err := requireAgent(ctx, s.db, r.PathValue("agent_id"), p, false)
+	a, err := agent.Require(ctx, s.db, r.PathValue("agent_id"), p, false)
 	if err != nil {
 		return err
 	}
@@ -96,7 +99,7 @@ func (s *Service) listAgentConnectors(w http.ResponseWriter, r *http.Request, p 
 		}
 		out = append(out, map[string]any{"connector": l.Connector.response(p, cred), "enabled_tools": l.Tools, "created_at": l.CreatedAt})
 	}
-	respond(w, 200, out)
+	httpapi.Respond(w, 200, out)
 	return nil
 }
 
@@ -104,14 +107,14 @@ func (s *Service) attachConnector(w http.ResponseWriter, r *http.Request, p auth
 	var input struct {
 		Tools []string `json:"enabled_tools"`
 	}
-	if err := decode(w, r, &input); err != nil {
+	if err := httpapi.Decode(w, r, &input); err != nil {
 		return err
 	}
 	ctx := r.Context()
 	var c connector
 	var created time.Time
 	err := withTx(s, ctx, func(tx *ent.Client) error {
-		a, err := requireAgent(ctx, tx, r.PathValue("agent_id"), p, true)
+		a, err := agent.Require(ctx, tx, r.PathValue("agent_id"), p, true)
 		if err != nil {
 			return err
 		}
@@ -127,7 +130,7 @@ func (s *Service) attachConnector(w http.ResponseWriter, r *http.Request, p auth
 	}
 	cred, err := credentialFor(ctx, s.db, c.ID, p.UserID)
 	if err == nil {
-		respond(w, 200, map[string]any{"connector": c.response(p, cred), "enabled_tools": input.Tools, "created_at": created})
+		httpapi.Respond(w, 200, map[string]any{"connector": c.response(p, cred), "enabled_tools": input.Tools, "created_at": created})
 	}
 	return err
 }
@@ -135,7 +138,7 @@ func (s *Service) attachConnector(w http.ResponseWriter, r *http.Request, p auth
 func (s *Service) detachConnector(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
 	err := withTx(s, ctx, func(tx *ent.Client) error {
-		a, err := requireAgent(ctx, tx, r.PathValue("agent_id"), p, true)
+		a, err := agent.Require(ctx, tx, r.PathValue("agent_id"), p, true)
 		if err != nil {
 			return err
 		}
@@ -145,7 +148,7 @@ func (s *Service) detachConnector(w http.ResponseWriter, r *http.Request, p auth
 		return err
 	})
 	if err == nil {
-		respond(w, 204, nil)
+		httpapi.Respond(w, 204, nil)
 	}
 	return err
 }
@@ -170,7 +173,7 @@ type connectorPrompt struct {
 
 func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
-	a, err := requireAgent(ctx, s.db, r.PathValue("agent_id"), p, false)
+	a, err := agent.Require(ctx, s.db, r.PathValue("agent_id"), p, false)
 	if err != nil {
 		return err
 	}
@@ -190,8 +193,8 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 	revisions := make([]revision, 0, len(links))
 	for _, l := range links {
 		c := l.Connector
-		kind, address := value(c.AuthType), value(c.URL)
-		prompt := connectorPrompt{ID: c.ID, Name: value(c.Name), Slug: c.Slug, Auth: kind, ToolCount: len(c.Tools)}
+		kind, address := common.Value(c.AuthType), common.Value(c.URL)
+		prompt := connectorPrompt{ID: c.ID, Name: common.Value(c.Name), Slug: c.Slug, Auth: kind, ToolCount: len(c.Tools)}
 		if c.Builtin {
 			address = s.builtinURL(c)
 			if address == "" {
@@ -213,7 +216,7 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 			}
 			revisions = append(revisions, revision{c.UpdatedAt, cred.Updated})
 			if kind != "none" && (!cred.Active || (c.authStatus(cred) != "connected" && c.authStatus(cred) != "error")) {
-				prompt.Reason = value(cred.Error)
+				prompt.Reason = common.Value(cred.Error)
 				if prompt.Reason == "" {
 					prompt.Reason = "Not connected yet."
 				}
@@ -225,7 +228,7 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		if len(tools) == 0 {
 			tools = nil
 		}
-		result.Connections = append(result.Connections, connection{c.ID, c.Slug, value(c.Name), address, value(c.Transport), kind, tools})
+		result.Connections = append(result.Connections, connection{c.ID, c.Slug, common.Value(c.Name), address, common.Value(c.Transport), kind, tools})
 	}
 	if len(links) > 0 {
 		data, err := json.Marshal([]any{result.Connections, result.Missing, revisions})
@@ -235,7 +238,7 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		sum := sha256.Sum256(data)
 		result.Version = hex.EncodeToString(sum[:])
 	}
-	respond(w, 200, result)
+	httpapi.Respond(w, 200, result)
 	return nil
 }
 
@@ -246,9 +249,9 @@ type credentialHeader struct {
 }
 
 func (s *Service) issueCredential(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
-	grant, err := s.credentialGrant(r.Context(), r.PathValue("connector_id"), p, wants(r, "refresh"))
+	grant, err := s.credentialGrant(r.Context(), r.PathValue("connector_id"), p, common.Wants(r, "refresh"))
 	if err == nil {
-		respond(w, 200, grant)
+		httpapi.Respond(w, 200, grant)
 	}
 	return err
 }

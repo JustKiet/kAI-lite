@@ -1,4 +1,4 @@
-package agent
+package skill
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
@@ -79,11 +80,11 @@ func (s *Storage) get(ctx context.Context, key string, limit int64) ([]byte, err
 	}
 	defer out.Body.Close()
 	if aws.ToInt64(out.ContentLength) > limit {
-		return nil, invalid("Skill file exceeds the size limit")
+		return nil, httpapi.Invalid("Skill file exceeds the size limit")
 	}
 	data, err := io.ReadAll(io.LimitReader(out.Body, limit+1))
 	if int64(len(data)) > limit {
-		return nil, invalid("Skill file exceeds the size limit")
+		return nil, httpapi.Invalid("Skill file exceeds the size limit")
 	}
 	return data, err
 }
@@ -94,6 +95,10 @@ func (s *Storage) exists(ctx context.Context, key string) (bool, error) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (s *Storage) Exists(ctx context.Context, key string) (bool, error) {
+	return s.exists(ctx, key)
 }
 
 type blob struct {
@@ -139,6 +144,10 @@ func (s *Storage) removePrefix(ctx context.Context, prefix string) error {
 		}
 	}
 	return nil
+}
+
+func (s *Storage) RemovePrefix(ctx context.Context, prefix string) error {
+	return s.removePrefix(ctx, prefix)
 }
 
 func (s *Storage) signPut(ctx context.Context, key string) (string, error) {

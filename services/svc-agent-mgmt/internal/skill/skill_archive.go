@@ -1,4 +1,4 @@
-package agent
+package skill
 
 import (
 	"archive/zip"
@@ -11,6 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -21,8 +23,7 @@ const (
 )
 
 var (
-	resourceSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$`)
-	uploadID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	uploadID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 type frontmatter struct {
@@ -40,11 +41,11 @@ func renderSkill(md frontmatter, body string) ([]byte, error) {
 }
 
 func validateSkill(name, displayName, description string) error {
-	if !resourceSlug.MatchString(name) {
-		return invalid("Skill name must be 2–64 lowercase letters, numbers or hyphens")
+	if !common.ValidResourceSlug(name) {
+		return httpapi.Invalid("Skill name must be 2–64 lowercase letters, numbers or hyphens")
 	}
 	if utf8.RuneCountInString(displayName) > 255 || utf8.RuneCountInString(description) > 1024 {
-		return invalid("Skill display name or description is too long")
+		return httpapi.Invalid("Skill display name or description is too long")
 	}
 	return nil
 }
@@ -53,7 +54,7 @@ func parseFrontmatter(raw []byte) (frontmatter, error) {
 	body := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	first, body, ok := strings.Cut(body, "\n")
 	if !ok || strings.TrimSpace(first) != "---" {
-		return frontmatter{}, invalid("SKILL.md must start with YAML frontmatter")
+		return frontmatter{}, httpapi.Invalid("SKILL.md must start with YAML frontmatter")
 	}
 	var header strings.Builder
 	for line := range strings.SplitSeq(body, "\n") {
@@ -79,14 +80,14 @@ func parseFrontmatter(raw []byte) (frontmatter, error) {
 			md.AllowedTools = make([]string, 0, len(tools.Content))
 			for _, tool := range tools.Content {
 				if tool.Tag != "!!str" {
-					return frontmatter{}, invalid("allowed-tools must be a list of strings")
+					return frontmatter{}, httpapi.Invalid("allowed-tools must be a list of strings")
 				}
 				md.AllowedTools = append(md.AllowedTools, tool.Value)
 			}
 		}
 		return md, nil
 	}
-	return frontmatter{}, invalid("SKILL.md has invalid YAML frontmatter")
+	return frontmatter{}, httpapi.Invalid("SKILL.md has invalid YAML frontmatter")
 }
 
 func safePath(p string) bool {
@@ -114,10 +115,10 @@ func contentType(name string) string {
 func unpackSkill(data []byte) (frontmatter, map[string][]byte, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return frontmatter{}, nil, invalid("Invalid skill ZIP")
+		return frontmatter{}, nil, httpapi.Invalid("Invalid skill ZIP")
 	}
 	if len(archive.File) > maxSkillFiles {
-		return frontmatter{}, nil, invalid("Skill ZIP contains too many entries")
+		return frontmatter{}, nil, httpapi.Invalid("Skill ZIP contains too many entries")
 	}
 	var total uint64
 	commonRoot := ""
@@ -125,20 +126,20 @@ func unpackSkill(data []byte) (frontmatter, map[string][]byte, error) {
 	for _, entry := range archive.File {
 		name := strings.TrimSuffix(entry.Name, "/")
 		if !safePath(name) {
-			return frontmatter{}, nil, invalid("Skill ZIP contains an unsafe path")
+			return frontmatter{}, nil, httpapi.Invalid("Skill ZIP contains an unsafe path")
 		}
 		if entry.FileInfo().IsDir() {
 			continue
 		}
 		if !entry.Mode().IsRegular() || entry.UncompressedSize64 > maxSingleFile {
-			return frontmatter{}, nil, invalid("Skill ZIP contains a special file or a file exceeding the size limit")
+			return frontmatter{}, nil, httpapi.Invalid("Skill ZIP contains a special file or a file exceeding the size limit")
 		}
 		if _, exists := files[name]; exists {
-			return frontmatter{}, nil, invalid("Skill ZIP contains duplicate paths")
+			return frontmatter{}, nil, httpapi.Invalid("Skill ZIP contains duplicate paths")
 		}
 		total += entry.UncompressedSize64
 		if total > maxSkillBytes {
-			return frontmatter{}, nil, invalid("Uncompressed skill ZIP exceeds the size limit")
+			return frontmatter{}, nil, httpapi.Invalid("Uncompressed skill ZIP exceeds the size limit")
 		}
 		root, _, _ := strings.Cut(name, "/")
 		if len(files) == 0 && root != name {
@@ -149,12 +150,12 @@ func unpackSkill(data []byte) (frontmatter, map[string][]byte, error) {
 		}
 		rc, err := entry.Open()
 		if err != nil {
-			return frontmatter{}, nil, invalid("Invalid skill ZIP member")
+			return frontmatter{}, nil, httpapi.Invalid("Invalid skill ZIP member")
 		}
 		content, err := io.ReadAll(io.LimitReader(rc, int64(entry.UncompressedSize64)+1))
 		rc.Close()
 		if err != nil || uint64(len(content)) != entry.UncompressedSize64 {
-			return frontmatter{}, nil, invalid("Invalid skill ZIP member")
+			return frontmatter{}, nil, httpapi.Invalid("Invalid skill ZIP member")
 		}
 		files[name] = content
 	}
@@ -163,14 +164,14 @@ func unpackSkill(data []byte) (frontmatter, map[string][]byte, error) {
 		name = strings.TrimPrefix(name, commonRoot)
 		for parent := path.Dir(name); parent != "."; parent = path.Dir(parent) {
 			if _, exists := files[commonRoot+parent]; exists {
-				return frontmatter{}, nil, invalid("Skill ZIP contains a file used as a directory")
+				return frontmatter{}, nil, httpapi.Invalid("Skill ZIP contains a file used as a directory")
 			}
 		}
 		relative[name] = data
 	}
 	content, ok := relative["SKILL.md"]
 	if !ok {
-		return frontmatter{}, nil, invalid("Skill ZIP must contain a root SKILL.md")
+		return frontmatter{}, nil, httpapi.Invalid("Skill ZIP must contain a root SKILL.md")
 	}
 	md, err := parseFrontmatter(content)
 	return md, relative, err

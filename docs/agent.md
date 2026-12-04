@@ -57,6 +57,17 @@ For a cutover rehearsal, use a fresh destination database and bucket.
 
 ## Development
 
+The service keeps one deployable HTTP API while separating its domain code into Go packages:
+
+| Package | Owns |
+| --- | --- |
+| `internal/agent` | Agent CRUD, visibility, and duplication |
+| `internal/skill` | Skill CRUD, upload/import, files, and agent-skill links |
+| `internal/mcpconnector` | Connector CRUD, credentials, OAuth, probing, agent links, and worker toolsets |
+| `internal/catalog` | LiteLLM model catalog |
+| `internal/app` | Dependency wiring and route composition |
+| `internal/platform` | Shared HTTP/auth handling, access rules, PostgreSQL setup, and common utilities |
+
 Gin registers the HTTP routes. Ent generates the query client from the Go schemas in `services/svc-agent-mgmt/internal/ent/schema/`. The embedded PostgreSQL schema still provisions the database and preserves the legacy table layout. After changing the Go schemas, regenerate the query client with Go 1.25.
 
 ```sh
@@ -74,5 +85,5 @@ Run `go test ./...` and `go vet ./...` from the repository root. The Agent Servi
 The database user needs permission to create and drop its test schema. The test uses unique object prefixes in the existing S3 bucket. Run the integration test directly with the following command.
 
 ```sh
-go test -count=1 -run TestAgentHTTPAgainstPostgresAndSeaweedFS ./services/svc-agent-mgmt/internal/agent
+go test -count=1 -run TestAgentHTTPAgainstPostgresAndSeaweedFS ./services/svc-agent-mgmt/internal/app
 ```

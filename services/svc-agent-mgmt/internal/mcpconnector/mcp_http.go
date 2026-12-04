@@ -1,4 +1,4 @@
-package agent
+package mcpconnector
 
 import (
 	"context"
@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 )
 
 var reservedHeaders = []string{
@@ -68,7 +70,7 @@ func (p outboundPolicy) parse(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || len(raw) > 500 || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
 		(u.Scheme != "http" && u.Scheme != "https") || strings.Contains(u.Hostname(), "%") {
-		return nil, invalid("Connector URL is invalid")
+		return nil, httpapi.Invalid("Connector URL is invalid")
 	}
 	u.Host = strings.ToLower(u.Host)
 	return u, nil
@@ -81,7 +83,7 @@ func (p outboundPolicy) resolve(ctx context.Context, host string) ([]netip.Addr,
 	}
 	for _, ip := range addrs {
 		if forbiddenIP(ip) {
-			return nil, invalid("Connector host resolves to a non-public address")
+			return nil, httpapi.Invalid("Connector host resolves to a non-public address")
 		}
 	}
 	return addrs, nil
@@ -95,10 +97,10 @@ func (p outboundPolicy) check(ctx context.Context, raw string) (*url.URL, error)
 	host := u.Hostname()
 	if !p.trustedHost(host) {
 		if u.Scheme != "https" {
-			return nil, invalid("External connectors require HTTPS")
+			return nil, httpapi.Invalid("External connectors require HTTPS")
 		}
 		if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-			return nil, invalid("Connector host is not public")
+			return nil, httpapi.Invalid("Connector host is not public")
 		}
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
@@ -129,7 +131,7 @@ func (t mcpRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if !t.builtin && u.Scheme != "https" && !t.policy.trustedHost(u.Hostname()) {
-		return nil, invalid("External connectors require HTTPS")
+		return nil, httpapi.Invalid("External connectors require HTTPS")
 	}
 	if t.origin != "" && t.origin != origin(u) {
 		return nil, errors.New("MCP transport attempted to change origin")
