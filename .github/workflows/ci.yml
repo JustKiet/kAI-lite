@@ -51,15 +51,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v7
 
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.12"
-          enable-cache: true
-          cache-dependency-glob: services/wkr-agent/uv.lock
-
       - name: Run Worker tests
-        run: make test-worker
+        run: |
+          docker build --target test --tag kai-agent-worker-test services/wkr-agent
+          docker run --rm kai-agent-worker-test
 
   publish:
     name: Publish containers
