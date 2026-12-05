@@ -1,0 +1,83 @@
+services:
+  conversation-db-init:
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/conversation-postgres-init.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      CONVERSATION_DB_PASSWORD: ${CONVERSATION_DB_PASSWORD:?Set CONVERSATION_DB_PASSWORD}
+    volumes:
+      - ./infra/conversation/postgres-init.sh:/conversation-postgres-init.sh:ro
+
+  seaweedfs:
+    extends:
+      file: infra/storage/compose.yaml
+      service: seaweedfs
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
+      RABBITMQ_DEFAULT_PASS: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+    volumes:
+      - conversation-rabbitmq-data:/var/lib/rabbitmq
+
+  svc-conversation:
+    build:
+      context: .
+      dockerfile: services/svc-conversation/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      conversation-db-init:
+        condition: service_completed_successfully
+      svc-identity:
+        condition: service_started
+      seaweedfs:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://conversation:${CONVERSATION_DB_PASSWORD:?Set CONVERSATION_DB_PASSWORD}@postgres:5432/conversation?sslmode=disable
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-kai-desktop}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-kai-api}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SSL_CERT_DIR: /etc/ssl/kai
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      CONVERSATION_MODE: ${CONVERSATION_MODE:-all}
+      CONVERSATION_AMQP_URL: ${CONVERSATION_AMQP_URL:-}
+      QUEUE_HOST: rabbitmq
+      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
+      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
+      CHECKPOINT_PREFETCH: ${CHECKPOINT_PREFETCH:-16}
+      SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
+      HISTORY_MAX_LIMIT: ${HISTORY_MAX_LIMIT:-500}
+      ACTIVE_RUN_WINDOW_SECONDS: ${ACTIVE_RUN_WINDOW_SECONDS:-2400}
+      CONVERSATION_UPLOAD_BYTES_LIMIT: ${CONVERSATION_UPLOAD_BYTES_LIMIT:-209715200}
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${SEAWEEDFS_PORT:-8333}}
+      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://seaweedfs:8333}
+      CONVERSATION_S3_BUCKET_NAME: ${CONVERSATION_S3_BUCKET_NAME:-conversation-artifacts}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+    ports:
+      - "127.0.0.1:${CONVERSATION_PORT:-8001}:8001"
+    volumes:
+      - type: bind
+        source: ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}/ca.crt
+        target: /etc/ssl/kai/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  agent-seaweed-data:
+  conversation-rabbitmq-data:
