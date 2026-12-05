@@ -44,6 +44,23 @@ jobs:
       - name: Build packages
         run: go build ./...
 
+  worker:
+    name: Agent Worker tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: services/wkr-agent/uv.lock
+
+      - name: Run Worker tests
+        run: make test-worker
+
   publish:
     name: Publish containers
     if: startsWith(github.ref, 'refs/tags/v')

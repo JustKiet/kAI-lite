@@ -12,7 +12,7 @@
    curl -fsS http://127.0.0.1:8000/health
    ```
 
-3. Run the existing Worker on a network that reaches RabbitMQ, Redis, Identity, Agent, and Conversation. Use the same broker and virtual host as Chat and Conversation, and the same Redis instance and database as Chat. For a Worker attached to the Compose project network, the overlay hosts are `rabbitmq:5672` and `redis:6379`. Set `USE_MOCK_HISTORY=false`, `CONVERSATION_SERVICE_URL=http://svc-conversation:8001`, `AGENT_SERVICE_URL=http://svc-agent-mgmt:8002`, and `IDENTITY_SERVICE_URL=http://svc-identity:8003`. Use the shared `INTERNAL_SIGNING_KEY`. A Worker on a separate network needs reachable addresses for these same services. Set `KNOWLEDGE_SERVICE_URL` on Chat to enable document readiness checks when Knowledge is available.
+3. Add `-f compose.worker.yaml` to start the [Agent Worker](../services/wkr-agent/README.md) and run a test turn. The overlay shares the broker, Redis, and signing key with Chat and Conversation. Set `KNOWLEDGE_SERVICE_URL` when a compatible Knowledge service is available to enable document readiness checks.
 
 Route `/chat/*` through the desktop gateway to Chat. Forward the client's Authelia bearer token, disable SSE proxy buffering, and allow long-lived responses. A closed SSE connection leaves the Worker running.
 

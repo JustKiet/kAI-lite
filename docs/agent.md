@@ -28,7 +28,7 @@ The Compose overlay creates a dedicated `agent` database and role on the identit
 | `MCP_INTERNAL_HOST_ALLOWLIST` | Comma-separated hostnames trusted for private network connections and plain HTTP. External connector registration, probe, and OAuth discovery use the outbound URL policy. |
 | `EXA_API_KEY`, `BUILTIN_EXA_MCP_URL`, `BUILTIN_DOCUMENTS_MCP_URL`, `BUILTIN_CALENDAR_MCP_URL` | Optional built-in MCP connectors. An Exa key enables the local `/mcp/exa` tool. Documents and Calendar use the configured services. |
 
-The desktop API uses an Authelia access token and Identity's principal resolver. A migrated worker should set `AGENT_SERVICE_URL` to the Agent Service's reachable address and send a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` and `/mcp/exa` on the service network when configuring a gateway. OAuth callbacks and the client metadata document are public routes.
+The desktop API uses an Authelia access token and Identity's principal resolver. The [Agent Worker](../services/wkr-agent/README.md) sets `AGENT_SERVICE_URL` to `http://svc-agent-mgmt:8002` in Compose and sends a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` and `/mcp/exa` on the service network when configuring a gateway. OAuth callbacks and the client metadata document are public routes.
 
 Agent and skill visibility is fixed at creation. The management lists include hidden resources the caller may edit. The default lists follow workspace membership. A skill or connector linked by an agent manager is available through that agent to authorized runners. Connector credentials stay with the user who supplied them. If a connector's URL, authentication type, or credential header changes, users reconnect to the new configuration.
 
