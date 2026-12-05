@@ -1,10 +1,13 @@
-.PHONY: test test-worker svc-identity svc-agent-mgmt svc-conversation svc-chat svc-calendar wkr-agent
+.PHONY: test test-worker test-knowledge svc-identity svc-agent-mgmt svc-conversation svc-chat svc-calendar svc-knowledge wkr-agent
 
 test:
 	go test ./...
 
 test-worker:
 	uv --directory services/wkr-agent run --locked --extra sandbox pytest -q
+
+test-knowledge:
+	uv --directory services/svc-knowledge run --locked pytest -q
 
 svc-identity:
 	go run ./services/svc-identity/cmd/svc-identity
@@ -20,6 +23,10 @@ svc-chat:
 
 svc-calendar:
 	go run ./services/svc-calendar/cmd/svc-calendar
+
+svc-knowledge:
+	uv --directory services/svc-knowledge run --locked alembic upgrade head
+	uv --directory services/svc-knowledge run --locked python -m knowledge_service.main
 
 wkr-agent:
 	uv --directory services/wkr-agent run --locked python -m agent_worker.main

@@ -36,7 +36,7 @@ curl -fsS "http://127.0.0.1:8001/conversations/$CONVERSATION_ID/messages/rich" \
 | Conversation | Waits for earlier turns to settle before replaying history. It also reads and updates conversation sandbox bindings and uploads artifact bytes when Daytona is enabled. |
 | Agent management | Loads the selected agent, skills, model catalog, and MCP toolset. Built-in connector calls carry platform identity. Third-party connectors use the caller's configured credential where required. |
 | Identity | Fetches consent-filtered user context. Timezone and location are available only when the user has granted the respective consent. |
-| Knowledge | Optional. Set `KNOWLEDGE_SERVICE_URL` to a trusted, compatible service that accepts signed platform identities to enable document mentions and conversation upload context. |
+| Knowledge | The [Knowledge overlay](../svc-knowledge/README.md) sets `KNOWLEDGE_SERVICE_URL` to enable document mentions and conversation upload context. For a separate deployment, set it to the trusted Knowledge API. |
 
 Authelia authenticates the desktop user. Job payloads carry the application user ID from `svc-identity`. Each trusted backend request is signed with the shared `INTERNAL_SIGNING_KEY` and carries a five-minute `X-Platform-Identity` with `svc=wkr-agent` and the kAI user ID in `sub`. The worker-local signer implements the wire format in [the Go platform auth package](../../libs/platform-auth/service.go). The RabbitMQ broker and queues belong on the trusted backend network because the worker acts for the user named in each message.
 

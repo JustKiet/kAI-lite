@@ -1,0 +1,94 @@
+services:
+  knowledge-postgres:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: knowledge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      KNOWLEDGE_DB_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:?Set KNOWLEDGE_DB_PASSWORD}
+    volumes:
+      - knowledge-pg-data:/var/lib/postgresql/data
+      - ./infra/knowledge/postgres-init.sh:/docker-entrypoint-initdb.d/10-knowledge.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "knowledge", "-d", "knowledge"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  svc-knowledge:
+    build:
+      context: ./services/svc-knowledge
+    restart: unless-stopped
+    depends_on:
+      knowledge-postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_started
+      svc-identity:
+        condition: service_started
+      svc-conversation:
+        condition: service_started
+    environment:
+      POSTGRES_HOST: knowledge-postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: knowledge
+      POSTGRES_USER: knowledge
+      POSTGRES_PASSWORD: ${KNOWLEDGE_DB_PASSWORD:?Set KNOWLEDGE_DB_PASSWORD}
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      QUEUE_HOST: rabbitmq
+      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
+      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      INGESTION_QUEUE: ${INGESTION_QUEUE:-ingestion_queue}
+      INGESTION_PREFETCH: ${INGESTION_PREFETCH:-2}
+      RUN_INGESTION_CONSUMER_INLINE: ${RUN_INGESTION_CONSUMER_INLINE:-true}
+      INGESTION_MAX_FILE_BYTES: ${INGESTION_MAX_FILE_BYTES:-104857600}
+      CONVERSATION_UPLOAD_BYTES_LIMIT: ${CONVERSATION_UPLOAD_BYTES_LIMIT:-209715200}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${SEAWEEDFS_PORT:-8333}}
+      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://seaweedfs:8333}
+      S3_BUCKET_NAME: ${KNOWLEDGE_S3_BUCKET_NAME:-knowledge}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
+      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://host.docker.internal:4000}
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-sk-placeholder}}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-3-large}
+      EMBEDDING_INPUT_TYPE: ${EMBEDDING_INPUT_TYPE:-}
+      SUMMARY_ENABLED: ${SUMMARY_ENABLED:-true}
+      SUMMARY_MODEL: ${SUMMARY_MODEL:-gpt-4o-mini}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:1420,tauri://localhost,http://tauri.localhost}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${KNOWLEDGE_PORT:-8004}:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8004/health', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  svc-conversation:
+    environment:
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://svc-knowledge:8004}
+
+  svc-chat:
+    environment:
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://svc-knowledge:8004}
+
+  wkr-agent:
+    environment:
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://svc-knowledge:8004}
+
+volumes:
+  knowledge-pg-data:
