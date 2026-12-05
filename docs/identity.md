@@ -66,7 +66,7 @@ Workspace deactivation blocks Identity lookups and removes group memberships. Do
 
 Internal endpoints require a signed `X-Platform-Identity` header. Principals expose the provider subject as `sub`. Public requests for users who have yet to sync return `401 SYNC_REQUIRED`. A deactivated principal returns `403 ACCOUNT_DEACTIVATED` publicly and `410` internally.
 
-Org and group roles changed by workspace admins survive claim synchronization, as do explicit group removals. Consent records and display settings are independent. Worker context includes timezone or location only when the user granted the corresponding category.
+Org and group roles changed by workspace admins survive claim synchronization, as do explicit group removals. Consent records and display settings are independent. The [Agent Worker](../services/wkr-agent/README.md) requests context by kAI user ID using the shared signing key. Worker context includes timezone or location only when the user granted the corresponding category.
 
 Identity binds each PostgreSQL database to one OIDC issuer. To keep an existing Authentik workspace's data, stop its containers and start Authelia in a separate Compose project by setting `COMPOSE_PROJECT_NAME=kai-authelia` in `.env`. This starts a fresh workspace and keeps the old project volumes. Carrying over existing users and application data requires a mapping from each old subject to its new Authelia subject. Back up the Authelia SQLite volume along with the Identity database to preserve that link on restores.
 

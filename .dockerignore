@@ -4,8 +4,16 @@
 !libs/
 !libs/platform-auth/
 !libs/platform-auth/**
+!libs/platform-queue/
+!libs/platform-queue/**
 !services/
 !services/svc-identity/
 !services/svc-identity/**
 !services/svc-agent-mgmt/
 !services/svc-agent-mgmt/**
+!services/svc-conversation/
+!services/svc-conversation/**
+!services/svc-chat/
+!services/svc-chat/**
+!services/svc-calendar/
+!services/svc-calendar/**

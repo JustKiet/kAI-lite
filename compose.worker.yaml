@@ -1,0 +1,52 @@
+services:
+  wkr-agent:
+    build:
+      context: ./services/wkr-agent
+    restart: unless-stopped
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-45s}
+    depends_on:
+      rabbitmq:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      svc-identity:
+        condition: service_started
+      svc-agent-mgmt:
+        condition: service_started
+      svc-conversation:
+        condition: service_started
+    environment:
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
+      WORKER_AMQP_URL: ${WORKER_AMQP_URL:-${CHAT_AMQP_URL:-${CONVERSATION_AMQP_URL:-}}}
+      QUEUE_HOST: rabbitmq
+      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
+      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
+      CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
+      SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      EVENT_CHANNEL_PREFIX: ${EVENT_CHANNEL_PREFIX:-llm:events:}
+      EVENT_STREAM_MAXLEN: ${EVENT_STREAM_MAXLEN:-50000}
+      EVENT_STREAM_TTL_SECONDS: ${EVENT_STREAM_TTL_SECONDS:-3600}
+      CANCEL_CHANNEL: ${CANCEL_CHANNEL:-llm:cancel}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
+      WORKER_DRAIN_SECONDS: ${WORKER_DRAIN_SECONDS:-30}
+      RUN_TIME_LIMIT_SECONDS: ${RUN_TIME_LIMIT_SECONDS:-1800}
+      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://host.docker.internal:4000}
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-}}
+      MODEL: ${WORKER_MODEL:-gpt-4o-mini}
+      USE_MOCK_AGENT: ${USE_MOCK_AGENT:-false}
+      USE_SANDBOX: ${USE_SANDBOX:-false}
+      DAYTONA_API_KEY: ${DAYTONA_API_KEY:-}
+      DAYTONA_API_URL: ${DAYTONA_API_URL:-}
+      DAYTONA_TARGET: ${DAYTONA_TARGET:-}
+      DAYTONA_ORGANIZATION_ID: ${DAYTONA_ORGANIZATION_ID:-}
+      DAYTONA_SNAPSHOT: ${DAYTONA_SNAPSHOT:-}
+      DAYTONA_IMAGE: ${DAYTONA_IMAGE:-}
+      CONVERSATION_UPLOAD_BYTES_LIMIT: ${CONVERSATION_UPLOAD_BYTES_LIMIT:-209715200}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
