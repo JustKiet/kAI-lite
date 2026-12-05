@@ -1,4 +1,4 @@
-.PHONY: test test-worker test-knowledge svc-identity svc-agent-mgmt svc-conversation svc-chat svc-calendar svc-knowledge wkr-agent
+.PHONY: test test-worker test-knowledge test-mcp-gateway svc-identity svc-agent-mgmt svc-conversation svc-chat svc-calendar svc-knowledge wkr-agent
 
 test:
 	go test ./...
@@ -8,6 +8,9 @@ test-worker:
 
 test-knowledge:
 	uv --directory services/svc-knowledge run --locked pytest -q
+
+test-mcp-gateway:
+	uv --directory services/svc-mcp-gateway run --locked pytest -q
 
 svc-identity:
 	go run ./services/svc-identity/cmd/svc-identity

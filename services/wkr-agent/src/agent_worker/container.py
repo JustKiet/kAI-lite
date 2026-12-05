@@ -55,13 +55,13 @@ def _sandbox_provider() -> providers.Provider:
     )
 
 
-def _agent_provider(toolset: providers.Provider) -> providers.Provider:
+def _agent_provider() -> providers.Provider:
     if st.USE_MOCK_AGENT:
         return providers.Singleton(EchoAgent)
     # Imported lazily so a mock run never needs deepagents/langchain-openai.
     from agent_worker.adapters.deepagents_agent import DeepAgentsAgent
 
-    return providers.Singleton(DeepAgentsAgent, toolset_port=toolset)
+    return providers.Singleton(DeepAgentsAgent)
 
 
 def _planner_provider(
@@ -106,7 +106,7 @@ class Container(containers.DeclarativeContainer):
     planner = _planner_provider(
         agent_config, user_context, toolset, model_catalog, sandbox_provider, conversation_sandbox, knowledge
     )
-    agent = _agent_provider(toolset)
+    agent = _agent_provider()
     # Only a worker that can reach the sandbox runtime consumes cleanups.
     sandbox_cleanup = (
         providers.Singleton(SandboxCleanupConsumer, provider=sandbox_provider, queue_name=st.SANDBOX_CLEANUP_QUEUE)

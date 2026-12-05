@@ -86,6 +86,23 @@ jobs:
             --env POSTGRES_HOST=127.0.0.1 --env POSTGRES_PORT \
             --env POSTGRES_PASSWORD=knowledge-test kai-svc-knowledge-test
 
+  mcp-gateway:
+    name: MCP gateway tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.12"
+          enable-cache: true
+          cache-dependency-glob: services/svc-mcp-gateway/uv.lock
+
+      - name: Run gateway tests
+        run: make test-mcp-gateway
+
   publish:
     name: Publish containers
     if: startsWith(github.ref, 'refs/tags/v')

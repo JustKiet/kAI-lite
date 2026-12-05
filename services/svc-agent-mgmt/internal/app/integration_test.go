@@ -33,7 +33,6 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/skill"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type testResolver map[string]auth.PrincipalRecord
@@ -102,7 +101,15 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Identity = signer
+	gatewayKey := strings.Repeat("g", 32)
+	gatewaySigner, err := auth.NewServiceIdentity("svc-mcp-gateway", gatewayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Gateway, err = mcpconnector.NewGatewayConfig(testGateway(t, gatewaySigner), gatewayKey, strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
 	org := common.UID()
 	validator, bearer := testTokenValidator(t, owner)
 	service := New(db, Config{
@@ -118,7 +125,11 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if user != "" {
-			req.Header.Set(auth.IdentityHeader, signer.Mint(user))
+			identity := signer
+			if strings.HasPrefix(path, "/internal/mcp-gateway/") {
+				identity = gatewaySigner
+			}
+			req.Header.Set(auth.IdentityHeader, identity.Mint(user))
 		}
 		out := httptest.NewRecorder()
 		handler.ServeHTTP(out, req)
@@ -285,25 +296,12 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 	})
 
 	t.Run("connector toolset and per-user credentials", func(t *testing.T) {
-		mcpServer := mcp.NewServer(&mcp.Implementation{Name: "Local test", Version: "1"}, nil)
-		mcp.AddTool(mcpServer, &mcp.Tool{Name: "echo"}, func(context.Context, *mcp.CallToolRequest, struct {
-			Text string `json:"text"`
-		}) (*mcp.CallToolResult, any, error) {
-			return nil, nil, nil
-		})
-		mcpHTTP := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
-		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("X-Test-Key") != "example-secret" {
-				w.WriteHeader(401)
-				return
-			}
-			mcpHTTP.ServeHTTP(w, r)
-		}))
-		t.Cleanup(target.Close)
-		out := call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+target.URL+
+		const connectorURL = "http://127.0.0.1/header-connector"
+		out := call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+connectorURL+
 			`","auth_type":"header","header_name":"X-Test-Key","header_prefix":"","secret":"example-secret","visibility":"ORG"}`, 201)
 		connectorID := id(t, out, "id")
-		if strings.Contains(out.Body.String(), "example-secret") || !strings.Contains(out.Body.String(), `"name":"echo"`) {
+		if strings.Contains(out.Body.String(), "example-secret") || !strings.Contains(out.Body.String(), `"name":"echo"`) ||
+			!strings.Contains(out.Body.String(), `"input_schema":{"type":"object"}`) {
 			t.Fatal("Public connector response leaked a secret or omitted discovered tools")
 		}
 		row, err := db.MCPCredential.Query().Where(mcpcredential.McpConnectorIDEQ(connectorID)).
@@ -311,7 +309,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		if err != nil || len(row.SecretEncrypted) == 0 || bytes.Contains(row.SecretEncrypted, []byte("example-secret")) {
 			t.Fatalf("Connector credential is not encrypted at rest: %v", err)
 		}
-		call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+target.URL+`","auth_type":"header"}`, 409)
+		call(t, owner, http.MethodPost, "/mcp-connectors", `{"name":"Local connector","url":"`+connectorURL+`","auth_type":"header"}`, 409)
 		linkPath := agentPath + "/connectors/" + connectorID
 		link := call(t, owner, http.MethodPut, linkPath, `{"enabled_tools":["first"]}`, 200)
 		replaced := call(t, owner, http.MethodPut, linkPath, `{"enabled_tools":["echo"]}`, 200)
@@ -320,26 +318,44 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		}
 		toolsetPath := "/internal" + agentPath + "/toolset"
 		tools := call(t, owner, http.MethodGet, toolsetPath, "", 200)
-		if !strings.Contains(tools.Body.String(), `"enabled_tools":["echo"]`) || strings.Contains(tools.Body.String(), "example-secret") {
+		if !strings.Contains(tools.Body.String(), `"enabled_tools":["echo"]`) || strings.Contains(tools.Body.String(), connectorURL) {
 			t.Fatal("Worker toolset did not preserve its allowlist or exposed a credential")
 		}
 		missing := call(t, member, http.MethodGet, toolsetPath, "", 200)
 		if !strings.Contains(missing.Body.String(), "Not connected yet.") {
 			t.Fatal("Worker toolset failed to report the member's missing credential")
 		}
-		path := "/internal/connectors/" + connectorID + "/credential"
-		call(t, member, http.MethodPost, path, "", 409)
-		grant := call(t, owner, http.MethodPost, path, "", 200)
+		path := "/internal/mcp-gateway" + agentPath + "/connectors/" + connectorID + "/credential"
+		body := `{"url":"` + connectorURL + `"}`
+		call(t, member, http.MethodPost, path, body, 409)
+		call(t, owner, http.MethodPost, path, `{"url":"http://127.0.0.1/other"}`, 409)
+		grant := call(t, owner, http.MethodPost, path, body, 200)
 		if id(t, grant, "header_value") != "example-secret" {
-			t.Fatal("Worker did not receive the acting user's connector credential")
+			t.Fatal("Gateway did not receive the acting user's connector credential")
 		}
 		call(t, owner, http.MethodPost, agentPath+"/duplicate", "", 201)
-		c.Builtins = []mcpconnector.Builtin{{Key: "local-builtin", Name: "Local builtin", URL: target.URL}}
-		defer func() { c.Builtins = nil }()
 		for range 2 {
 			list := call(t, owner, http.MethodGet, "/mcp-connectors", "", 200)
 			if strings.Count(list.Body.String(), `"slug":"local-builtin"`) != 1 {
 				t.Fatal("Listing should provision exactly one built-in connector")
+			}
+		}
+		list := call(t, owner, http.MethodGet, "/mcp-connectors", "", 200)
+		var entries []struct{ ID, Slug, URL string }
+		if err := json.Unmarshal(list.Body.Bytes(), &entries); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range entries {
+			if entry.Slug != "local-builtin" {
+				continue
+			}
+			if err := db.MCPConnector.UpdateOneID(entry.ID).SetURL("http://old-service/mcp").ClearToolsCache().Exec(ctx); err != nil {
+				t.Fatal(err)
+			}
+			call(t, owner, http.MethodGet, "/mcp-connectors", "", 200)
+			row, err := db.MCPConnector.Get(ctx, entry.ID)
+			if err != nil || row.URL != entry.URL || len(row.ToolsCache) != 1 {
+				t.Fatalf("Built-in connector did not migrate in place: %v", err)
 			}
 		}
 	})
@@ -390,14 +406,55 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		callback := "/mcp-connectors/oauth/callback?state=" + url.QueryEscape(authorize.Query().Get("state")) + "&code=local-code&iss=" + url.QueryEscape(target.URL)
 		call(t, "", http.MethodGet, callback, "", 200)
 		call(t, "", http.MethodGet, callback, "", 400)
-		path := "/internal/connectors/" + connID + "/credential"
-		if grant := id(t, call(t, owner, http.MethodPost, path, "", 200), "header_value"); grant != "Bearer local-token" {
+		call(t, owner, http.MethodPut, agentPath+"/connectors/"+connID, `{}`, 200)
+		path := "/internal/mcp-gateway" + agentPath + "/connectors/" + connID + "/credential"
+		if grant := id(t, call(t, owner, http.MethodPost, path, `{"url":"`+target.URL+`/mcp"}`, 200), "header_value"); grant != "Bearer local-token" {
 			t.Fatal("OAuth callback did not store the access token")
 		}
-		if grant := id(t, call(t, owner, http.MethodPost, path+"?refresh=true", "", 200), "header_value"); grant != "Bearer local-renewed" || exchanged.Load() != 2 {
+		if grant := id(t, call(t, owner, http.MethodPost, path, `{"url":"`+target.URL+`/mcp","refresh":true}`, 200), "header_value"); grant != "Bearer local-renewed" || exchanged.Load() != 2 {
 			t.Fatal("Refresh did not return the renewed token or callback replay was accepted")
 		}
 	})
+}
+
+func testGateway(t *testing.T, identity *auth.ServiceIdentity) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, err := identity.Verify(r.Header.Get(auth.IdentityHeader))
+		if err != nil || claims.Service != "svc-agent-mgmt" || claims.UserID == nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		tools := []map[string]any{{"name": "echo", "input_schema": map[string]string{"type": "object"}}}
+		switch r.URL.Path {
+		case "/internal/builtins":
+			httpapi.Respond(w, 200, map[string]any{"builtins": []map[string]any{
+				{"key": "local-builtin", "name": "Local builtin", "tools": tools},
+			}})
+		case "/internal/inspect":
+			var body struct {
+				URL        string `json:"url"`
+				Credential struct {
+					Value string `json:"header_value"`
+				} `json:"credential"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if body.Credential.Value == "example-secret" {
+				httpapi.Respond(w, 200, map[string]any{"ok": true, "initialized": true, "server_name": "Local test", "tools": tools})
+				return
+			}
+			base := strings.TrimSuffix(body.URL, "/mcp")
+			challenge := `Bearer resource_metadata="` + base + `/.well-known/oauth-protected-resource/mcp"`
+			httpapi.Respond(w, 200, map[string]any{"ok": false, "status_code": 401, "challenge": challenge})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 func checkDownload(t *testing.T, address string) {

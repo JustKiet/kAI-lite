@@ -557,7 +557,7 @@ def _agent(spec=None, **kw):
         conversation_sandbox=kw.get("bindings"),
         knowledge=kw.get("knowledge"),
     )
-    return AgentService(DeepAgentsAgent(toolset_port=toolsets), planner=planner)
+    return AgentService(DeepAgentsAgent(), planner=planner)
 
 
 async def _run(agent, context, **ctx):

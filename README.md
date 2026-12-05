@@ -1,6 +1,8 @@
 # kAI Desktop
 
-A lightweight reimplementation of the kAI platform. `svc-identity` uses Authelia for sign-in and owns user access and consent. `svc-agent-mgmt` manages agents, skills, and MCP connectors. `svc-conversation` stores chat history, projects, runs, and file metadata. `svc-chat` accepts turns and streams replies from `wkr-agent`, the Python DeepAgents runtime. `svc-knowledge` ingests documents and serves signed document retrieval. `svc-calendar` serves personal calendars and events through REST and MCP.
+A lightweight reimplementation of the kAI platform. `svc-identity` uses Authelia for sign-in and owns user access and consent. `svc-agent-mgmt` manages agents, skills, and MCP connectors. `svc-conversation` stores chat history, projects, runs, and file metadata. `svc-chat` accepts turns and streams replies from `wkr-agent`, the Python DeepAgents runtime. `svc-knowledge` ingests documents and exposes signed retrieval APIs for the MCP gateway. `svc-calendar` serves personal calendars and events through REST.
+
+The [MCP gateway](docs/mcp-gateway.md) hosts built-in tools and handles MCP discovery, calls, and connector probes for the agent stack.
 
 - [Run the identity stack and configure Authelia](docs/identity.md)
 - [Run the Agent Service with SeaweedFS](docs/agent.md)

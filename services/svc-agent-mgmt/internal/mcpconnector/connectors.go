@@ -26,16 +26,10 @@ import (
 	fernet "github.com/fernet/fernet-go"
 )
 
-type Builtin struct {
-	Key, Name, Description, URL string
-}
-
 type ConnectorConfig struct {
-	Identity      *auth.ServiceIdentity
+	Gateway       *GatewayConfig
 	PublicURL     string
 	ReturnOrigins []string
-	Builtins      []Builtin
-	ExaKey        string
 	policy        outboundPolicy
 	key           *fernet.Key
 }
@@ -183,15 +177,6 @@ func credentialFor(ctx context.Context, db *ent.Client, id, user string) (creden
 	}, nil
 }
 
-func (s *Service) builtinURL(c connector) string {
-	for _, b := range s.cfg.Connectors.Builtins {
-		if b.Key == common.Value(c.BuiltinKey) {
-			return b.URL
-		}
-	}
-	return ""
-}
-
 func (s *Service) requireConnector(ctx context.Context, db *ent.Client, id string, p auth.PrincipalRecord, manage bool) (connector, error) {
 	query := db.MCPConnector.Query().Where(mcpconnector.IDEQ(id))
 	if manage {
@@ -206,11 +191,18 @@ func (s *Service) requireConnector(ctx context.Context, db *ent.Client, id strin
 	}
 	c := connectorFromRow(row)
 	if c.Builtin {
-		if c.OwnerID != p.UserID || s.builtinURL(c) == "" {
+		if c.OwnerID != p.UserID || common.Value(c.BuiltinKey) == "" {
 			return c, httpapi.Missing("Connector")
 		}
 		if manage {
 			return c, httpapi.Conflict("Built-in connectors cannot be changed")
+		}
+		if catalog, err := s.cfg.Connectors.Gateway.builtins(ctx, p.UserID); err == nil {
+			item, enabled := catalog[*c.BuiltinKey]
+			if !enabled {
+				return c, httpapi.Missing("Connector")
+			}
+			c.URL, c.Tools = ptr(s.cfg.Connectors.Gateway.toolURL()), item.Tools
 		}
 	}
 	if !auth.CanSee(c.Scope.Resource(c.OwnerID), p) {
@@ -222,19 +214,21 @@ func (s *Service) requireConnector(ctx context.Context, db *ent.Client, id strin
 	return c, nil
 }
 
-func (s *Service) ensureBuiltins(ctx context.Context, p auth.PrincipalRecord) error {
-	for _, b := range s.cfg.Connectors.Builtins {
+func (s *Service) ensureBuiltins(ctx context.Context, p auth.PrincipalRecord, catalog map[string]builtin) error {
+	for _, b := range catalog {
 		now := common.UTC()
+		address := s.cfg.Connectors.Gateway.toolURL()
 		table := entsql.Table(mcpconnector.Table)
 		err := s.db.MCPConnector.Create().
 			SetID(common.UID()).SetOwnerUserID(p.UserID).SetName(b.Name).SetSlug(b.Key).SetDescription(b.Description).
-			SetURL(b.URL).SetTransport("streamable_http").SetAuthType("none").SetIsBuiltin(true).SetBuiltinKey(b.Key).
+			SetURL(address).SetTransport("streamable_http").SetAuthType("none").SetIsBuiltin(true).SetBuiltinKey(b.Key).
+			SetToolsCache(b.Tools).SetToolsFetchedAt(now).
 			SetVisibility(auth.Personal).SetCreatedAt(now).SetUpdatedAt(now).
 			OnConflict(
 				entsql.ConflictColumns(mcpconnector.FieldOwnerUserID, mcpconnector.FieldSlug),
-				entsql.UpdateWhere(entsql.And(entsql.EQ(table.C(mcpconnector.FieldIsBuiltin), true), entsql.NEQ(table.C(mcpconnector.FieldURL), b.URL))),
+				entsql.UpdateWhere(entsql.And(entsql.EQ(table.C(mcpconnector.FieldIsBuiltin), true), entsql.NEQ(table.C(mcpconnector.FieldURL), address))),
 			).Update(func(u *ent.MCPConnectorUpsert) {
-			u.SetURL(b.URL).ClearToolsCache().ClearToolsFetchedAt().SetUpdatedAt(now)
+			u.UpdateURL().UpdateToolsCache().UpdateToolsFetchedAt().UpdateUpdatedAt()
 		}).Exec(ctx)
 		// A skipped conflict has no row for Ent's RETURNING clause.
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -246,8 +240,11 @@ func (s *Service) ensureBuiltins(ctx context.Context, p auth.PrincipalRecord) er
 
 func (s *Service) listConnectors(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
-	if err := s.ensureBuiltins(ctx, p); err != nil {
-		return err
+	catalog, catalogErr := s.cfg.Connectors.Gateway.builtins(ctx, p.UserID)
+	if catalogErr == nil {
+		if err := s.ensureBuiltins(ctx, p, catalog); err != nil {
+			return err
+		}
 	}
 	scopes := mcpconnector.Or(
 		mcpconnector.And(mcpconnector.VisibilityEQ(auth.Personal), mcpconnector.OwnerUserIDEQ(p.UserID)),
@@ -263,19 +260,12 @@ func (s *Service) listConnectors(w http.ResponseWriter, r *http.Request, p auth.
 	result := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		c := connectorFromRow(row)
-		if c.Builtin {
-			if s.builtinURL(c) == "" {
+		if c.Builtin && catalogErr == nil {
+			item, enabled := catalog[common.Value(c.BuiltinKey)]
+			if !enabled {
 				continue
 			}
-			if (c.Fetched == nil || time.Since(*c.Fetched) > time.Hour) && s.shouldProbeBuiltin(s.builtinURL(c)) {
-				probe := s.inspectConnector(ctx, c, p.UserID, "")
-				s.noteBuiltinProbe(s.builtinURL(c), probe.OK)
-				if probe.OK {
-					if err := s.recordProbe(ctx, &c, p.UserID, probe); err != nil {
-						return err
-					}
-				}
-			}
+			c.Tools = item.Tools
 		}
 		cred, err := credentialFor(ctx, s.db, c.ID, p.UserID)
 		if err != nil {

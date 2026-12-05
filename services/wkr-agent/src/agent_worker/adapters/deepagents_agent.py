@@ -31,7 +31,6 @@ from agent_worker.middlewares.tool_exception import AgentToolExceptionMiddleware
 from agent_worker.middlewares.write_surfacing import WriteAutoSurfaceMiddleware
 from agent_worker.model import build_chat_model
 from agent_worker.ports.agent import AgentPort
-from agent_worker.ports.toolset import ToolsetPort
 from agent_worker.tools.common_utils import COMMON_TOOLS
 from agent_worker.tools.display_media import build_display_media_tool
 from agent_worker.turn_plan import TurnPlan
@@ -201,9 +200,9 @@ class DeepAgentsAgent(AgentPort):
     when the user can act on it (adapters/model_errors.py).
     """
 
-    def __init__(self, toolset_port: ToolsetPort) -> None:
+    def __init__(self) -> None:
         self._uploader = ArtifactUploader()
-        self._mcp_cache = MCPClientCache(toolset_port)
+        self._mcp_cache = MCPClientCache()
 
     async def run_turn(self, plan: TurnPlan) -> AsyncGenerator[LLMEvent, None]:
         # A failure raises: the worker is the one place that turns it into the

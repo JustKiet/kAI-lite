@@ -10,7 +10,8 @@ the API, Alembic revisions, and 1024-dimensional pgvector index from
 Set up [Identity and Authelia](../../docs/identity.md) first and fill in the
 Agent, Conversation, and Chat settings from the repository's
 [environment example](../../.env.example). Set `KNOWLEDGE_DB_PASSWORD` to a
-fresh value. Point `LITELLM_BASE_URL` and `LITELLM_API_KEY` at your
+fresh value and configure the [MCP gateway](../../docs/mcp-gateway.md) signing
+key. Point `LITELLM_BASE_URL` and `LITELLM_API_KEY` at your
 OpenAI-compatible gateway and make its embedding and summary routes available.
 
 ```sh
@@ -23,9 +24,9 @@ curl -fsS http://localhost:8004/health
 The Knowledge overlay adds a dedicated PostgreSQL 17 instance with pgvector
 and Alembic migrations run before the API starts. Knowledge shares RabbitMQ
 with the runtime and SeaweedFS with Agent and Conversation. The overlay sets
-`KNOWLEDGE_SERVICE_URL` in Chat, Conversation, and the worker. Override it
-for a separate deployment. The signed retrieval API supports the Documents
-connector in the centralized MCP gateway.
+`KNOWLEDGE_SERVICE_URL` in Chat, Conversation, the worker, and the MCP gateway.
+Override it for a separate deployment. The gateway hosts the Documents
+connector and calls Knowledge's retrieval API as the acting user.
 
 | Setting | Purpose |
 | --- | --- |
@@ -69,7 +70,7 @@ visible document.
    content type. Send `POST /ingestion/{job_id}/confirm` to queue ingestion.
 3. Poll `GET /ingestion/jobs/{job_id}` for `COMPLETED` and open
    `GET /documents/{document_id}` to verify the saved metadata and summary.
-   Use `GET /documents/search?q=…` to find the document by title.
+   Use the Documents connector to search the document from an agent.
 
 MarkItDown extracts pages and the consumer chunks, embeds, and summarizes.
 PDF extraction preserves page numbers. Scanned pages use the OCR port when

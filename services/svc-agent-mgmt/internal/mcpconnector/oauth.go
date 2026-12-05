@@ -21,6 +21,7 @@ import (
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
+	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/agentmcpconnector"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpconnector"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpoauthclient"
@@ -571,7 +572,12 @@ func (c *ConnectorConfig) storeTokens(ctx context.Context, db *ent.Client, id, u
 		}).Exec(ctx)
 }
 
-func (s *Service) credentialGrant(ctx context.Context, id string, p auth.PrincipalRecord, force bool) (credentialHeader, error) {
+type credentialScope struct {
+	agentID string
+	url     string
+}
+
+func (s *Service) credentialGrant(ctx context.Context, id string, p auth.PrincipalRecord, force bool, scope *credentialScope) (credentialHeader, error) {
 	cfg := s.cfg.Connectors
 	requested := common.UTC()
 	var grant credentialHeader
@@ -585,8 +591,23 @@ func (s *Service) credentialGrant(ctx context.Context, id string, p auth.Princip
 			return err
 		}
 		conn := connectorFromRow(row)
-		if _, err := cfg.policy.check(ctx, row.URL); err != nil {
+		target, err := cfg.resolveTarget(ctx, row.URL)
+		if err != nil {
 			return httpapi.Conflict("Connector address is not permitted")
+		}
+		if scope != nil {
+			if target.String() != scope.url {
+				return httpapi.Conflict("Connector address has changed")
+			}
+			_, err := tx.AgentMCPConnector.Query().Where(
+				agentmcpconnector.AgentConfigIDEQ(scope.agentID), agentmcpconnector.McpConnectorIDEQ(id),
+			).ForShare().Only(ctx)
+			if ent.IsNotFound(err) {
+				return httpapi.Missing("Connector attachment")
+			}
+			if err != nil {
+				return err
+			}
 		}
 		cred, err := tx.MCPCredential.Query().
 			Where(mcpcredential.McpConnectorIDEQ(id), mcpcredential.UserIDEQ(p.UserID)).ForUpdate().Only(ctx)

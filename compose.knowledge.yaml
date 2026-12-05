@@ -78,6 +78,10 @@ services:
       timeout: 3s
       retries: 12
 
+  svc-mcp-gateway:
+    environment:
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://svc-knowledge:8004}
+
   svc-conversation:
     environment:
       KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-http://svc-knowledge:8004}

@@ -40,7 +40,7 @@ type eventList[T any] struct {
 	Total  int `json:"total"`
 }
 
-func (s *Service) Handler(authenticator auth.Authenticator, origins []string) http.Handler {
+func (s *Service) Handler(authenticator auth.Authenticator, origins []string, gateway *auth.ServiceIdentity) http.Handler {
 	router := gin.New()
 	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) {
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"detail": "Calendar service request failed"})
@@ -53,9 +53,19 @@ func (s *Service) Handler(authenticator auth.Authenticator, origins []string) ht
 	})
 	_ = router.SetTrustedProxies(nil)
 	router.GET("/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "calendar-service"}) })
-	mcpHandler := gin.WrapH(authenticator.MCPIdentity(s.mcpHandler()))
-	router.Any("/mcp/calendar", mcpHandler)
-	router.Any("/mcp/calendar/", mcpHandler)
+	if gateway != nil {
+		service := auth.Authenticator{Identity: gateway}
+		internal := router.Group("/internal/calendar", func(c *gin.Context) {
+			claims, err := service.Service(c.Request)
+			if err != nil || claims.Service != "svc-mcp-gateway" || claims.UserID == nil {
+				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"detail": "A valid MCP gateway identity is required"})
+				return
+			}
+			c.Header("Cache-Control", "no-store")
+			c.Set(principalKey, auth.Principal{PrincipalRecord: auth.PrincipalRecord{UserID: *claims.UserID}})
+		})
+		s.registerServiceREST(internal)
+	}
 
 	routes := router.Group("/calendar", cors(origins), func(c *gin.Context) {
 		principal, err := authenticator.Principal(c.Request)
@@ -166,10 +176,7 @@ func (s *Service) registerREST(routes *gin.RouterGroup) {
 		return empty{}, op.db.ProviderAccount.DeleteOne(row).Exec(op.ctx)
 	})
 
-	route(s, routes, http.MethodGet, "/calendars", http.StatusOK, func(op operation, c *gin.Context, _ empty) (calendarList, error) {
-		rows, err := op.calendars(c.Query("account_id"))
-		return calendarList{records(rows, calendarView)}, err
-	})
+	route(s, routes, http.MethodGet, "/calendars", http.StatusOK, listCalendars)
 	route(s, routes, http.MethodPost, "/calendars", http.StatusCreated, func(op operation, _ *gin.Context, input calendarCreate) (calendarResponse, error) {
 		row, err := op.createCalendar(input)
 		return viewResult(row, err, calendarView)
@@ -190,6 +197,15 @@ func (s *Service) registerREST(routes *gin.RouterGroup) {
 		return empty{}, op.db.Calendar.DeleteOne(row).Exec(op.ctx)
 	})
 
+	s.registerEventREST(routes)
+}
+
+func listCalendars(op operation, c *gin.Context, _ empty) (calendarList, error) {
+	rows, err := op.calendars(c.Query("account_id"))
+	return calendarList{records(rows, calendarView)}, err
+}
+
+func (s *Service) registerEventREST(routes *gin.RouterGroup) {
 	route(s, routes, http.MethodGet, "/events/unified", http.StatusOK, func(op operation, c *gin.Context, _ empty) (eventList[occurrenceView], error) {
 		window, err := queryWindow(c)
 		if err != nil {

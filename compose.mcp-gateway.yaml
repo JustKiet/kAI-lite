@@ -1,0 +1,21 @@
+services:
+  svc-mcp-gateway:
+    build:
+      context: ./services/svc-mcp-gateway
+    restart: unless-stopped
+    depends_on:
+      svc-agent-mgmt:
+        condition: service_started
+    environment:
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      MCP_GATEWAY_SIGNING_KEY: ${MCP_GATEWAY_SIGNING_KEY:?Set MCP_GATEWAY_SIGNING_KEY}
+      MCP_INTERNAL_HOST_ALLOWLIST: ${MCP_INTERNAL_HOST_ALLOWLIST:-}
+      CALENDAR_SERVICE_URL: ${CALENDAR_SERVICE_URL:-}
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/ready', timeout=3).close()"]
+      interval: 15s
+      timeout: 4s
+      retries: 3

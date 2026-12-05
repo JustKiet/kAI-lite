@@ -61,6 +61,14 @@ type outboundPolicy struct {
 	trusted []string
 }
 
+func (c *ConnectorConfig) resolveTarget(ctx context.Context, raw string) (*url.URL, error) {
+	if c.Gateway != nil {
+		// The gateway resolves and pins each upstream independently as it connects.
+		return c.policy.target(raw)
+	}
+	return c.policy.check(ctx, raw)
+}
+
 func (p outboundPolicy) trustedHost(host string) bool {
 	return slices.Contains(p.trusted, strings.ToLower(strings.TrimSuffix(host, ".")))
 }
@@ -89,7 +97,7 @@ func (p outboundPolicy) resolve(ctx context.Context, host string) ([]netip.Addr,
 	return addrs, nil
 }
 
-func (p outboundPolicy) check(ctx context.Context, raw string) (*url.URL, error) {
+func (p outboundPolicy) target(raw string) (*url.URL, error) {
 	u, err := p.parse(raw)
 	if err != nil {
 		return nil, err
@@ -102,6 +110,19 @@ func (p outboundPolicy) check(ctx context.Context, raw string) (*url.URL, error)
 		if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 			return nil, httpapi.Invalid("Connector host is not public")
 		}
+	}
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = strings.TrimRight(u.RawPath, "/")
+	return u, nil
+}
+
+func (p outboundPolicy) check(ctx context.Context, raw string) (*url.URL, error) {
+	u, err := p.target(raw)
+	if err != nil {
+		return nil, err
+	}
+	host := u.Hostname()
+	if !p.trustedHost(host) {
 		check, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		if _, err := p.resolve(check, host); err != nil {
@@ -111,8 +132,6 @@ func (p outboundPolicy) check(ctx context.Context, raw string) (*url.URL, error)
 			}
 		}
 	}
-	u.Path = strings.TrimRight(u.Path, "/")
-	u.RawPath = strings.TrimRight(u.RawPath, "/")
 	return u, nil
 }
 
