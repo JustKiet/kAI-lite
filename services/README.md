@@ -4,3 +4,4 @@
 - [`svc-agent-mgmt`](svc-agent-mgmt/) manages agent configuration, SeaweedFS-backed skills, and MCP connectors. [Setup and HTTP API](../docs/agent.md)
 - [`svc-conversation`](svc-conversation/) owns conversations, projects, run settlement, and artifacts. [Setup and HTTP API](../docs/conversation.md)
 - [`svc-chat`](svc-chat/) validates and saves incoming turns, dispatches the Worker, and relays live replies. [Setup and HTTP API](../docs/chat.md)
+- [`svc-calendar`](svc-calendar/) owns personal calendars, events, attendees, and recurring series. [Setup and HTTP API](../docs/calendar.md)
