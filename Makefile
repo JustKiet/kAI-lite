@@ -1,4 +1,4 @@
-.PHONY: test svc-identity svc-agent-mgmt svc-conversation
+.PHONY: test svc-identity svc-agent-mgmt svc-conversation svc-chat
 
 test:
 	go test ./...
@@ -11,3 +11,6 @@ svc-agent-mgmt:
 
 svc-conversation:
 	go run ./services/svc-conversation/cmd/svc-conversation
+
+svc-chat:
+	go run ./services/svc-chat/cmd/svc-chat

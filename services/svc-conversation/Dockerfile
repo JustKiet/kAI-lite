@@ -2,6 +2,7 @@ FROM golang:1.25-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY libs/platform-auth/ libs/platform-auth/
+COPY libs/platform-queue/ libs/platform-queue/
 COPY services/svc-conversation/ services/svc-conversation/
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \

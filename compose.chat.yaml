@@ -1,0 +1,92 @@
+services:
+  chat-db-init:
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/chat-postgres-init.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      CHAT_DB_PASSWORD: ${CHAT_DB_PASSWORD:?Set CHAT_DB_PASSWORD}
+    volumes:
+      - ./infra/chat/postgres-init.sh:/chat-postgres-init.sh:ro
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - chat-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  svc-chat:
+    build:
+      context: .
+      dockerfile: services/svc-chat/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      chat-db-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_started
+      svc-identity:
+        condition: service_started
+      svc-agent-mgmt:
+        condition: service_started
+      svc-conversation:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://chat:${CHAT_DB_PASSWORD:?Set CHAT_DB_PASSWORD}@postgres:5432/chat?sslmode=disable
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-kai-desktop}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-kai-api}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SSL_CERT_DIR: /etc/ssl/kai
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+      CHAT_AMQP_URL: ${CHAT_AMQP_URL:-${CONVERSATION_AMQP_URL:-}}
+      QUEUE_HOST: rabbitmq
+      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
+      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
+      CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      EVENT_CHANNEL_PREFIX: ${EVENT_CHANNEL_PREFIX:-llm:events:}
+      CANCEL_CHANNEL: ${CANCEL_CHANNEL:-llm:cancel}
+      RUN_OWNER_TTL_SECONDS: ${RUN_OWNER_TTL_SECONDS:-7200}
+      RELAY_MAX_SECONDS: ${RELAY_MAX_SECONDS:-2100}
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-2}
+      EVENT_READ_BATCH: ${EVENT_READ_BATCH:-100}
+      REDIS_MAX_CONNECTIONS: ${REDIS_MAX_CONNECTIONS:-512}
+      REDIS_SOCKET_TIMEOUT: ${REDIS_SOCKET_TIMEOUT:-30}
+      EVENT_STREAM_TTL_SECONDS: ${EVENT_STREAM_TTL_SECONDS:-3600}
+      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-}}
+      TITLE_GEN_MODEL: ${TITLE_GEN_MODEL:-gpt-4.1-nano}
+      MODERATION_ENABLED: ${MODERATION_ENABLED:-true}
+      MODERATION_MODEL: ${MODERATION_MODEL:-omni-moderation-latest}
+      MODERATION_JAILBREAK_MODEL: ${MODERATION_JAILBREAK_MODEL:-gpt-4o-mini}
+      MODERATION_JAILBREAK_THRESHOLD: ${MODERATION_JAILBREAK_THRESHOLD:-0.7}
+      MODERATION_FAIL_CLOSED: ${MODERATION_FAIL_CLOSED:-false}
+    ports:
+      - "127.0.0.1:${CHAT_PORT:-8000}:8000"
+    volumes:
+      - type: bind
+        source: ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}/ca.crt
+        target: /etc/ssl/kai/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  chat-redis-data:
