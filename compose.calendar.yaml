@@ -1,0 +1,43 @@
+services:
+  calendar-db-init:
+    image: postgres:17-alpine
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "/calendar-postgres-init.sh"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      CALENDAR_DB_PASSWORD: ${CALENDAR_DB_PASSWORD:?Set CALENDAR_DB_PASSWORD}
+    volumes:
+      - ./infra/calendar/postgres-init.sh:/calendar-postgres-init.sh:ro
+
+  svc-calendar:
+    build:
+      context: .
+      dockerfile: services/svc-calendar/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      calendar-db-init:
+        condition: service_completed_successfully
+      svc-identity:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://calendar:${CALENDAR_DB_PASSWORD:?Set CALENDAR_DB_PASSWORD}@postgres:5432/calendar?sslmode=disable
+      CALENDAR_ENCRYPTION_KEY: ${CALENDAR_ENCRYPTION_KEY:?Set CALENDAR_ENCRYPTION_KEY}
+      OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-kai-desktop}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-kai-api}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      SSL_CERT_DIR: /etc/ssl/kai
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+    ports:
+      - "127.0.0.1:${CALENDAR_PORT:-8005}:8005"
+    volumes:
+      - type: bind
+        source: ${AUTHELIA_CONFIG_DIR:-./infra/identity/authelia/local}/ca.crt
+        target: /etc/ssl/kai/ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
