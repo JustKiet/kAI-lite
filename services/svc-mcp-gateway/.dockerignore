@@ -1,0 +1,12 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!gateway.py
+!calendar_tools.py
+!exa.py
+!knowledge.py
+!knowledge_client.py
+!identity.py
+!main.py
+!outbound.py

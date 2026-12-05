@@ -1,4 +1,4 @@
-"""agent-service's runtime contract: toolset shapes + per-request credentials."""
+"""Fetch connector metadata and connection prompts for a turn."""
 
 import logging
 
@@ -30,14 +30,3 @@ class HttpToolset(ToolsetPort):
         except (httpx.HTTPError, ValueError):
             logger.exception("Could not resolve the MCP toolset for agent %s", agent_id)
             return Toolset()
-
-    async def credential(self, connector_id: str, user_id: str, *, refresh: bool = False) -> tuple[str, str] | None:
-        url = f"{self._base_url}/internal/connectors/{connector_id}/credential"
-        resp = await self._client().post(
-            url, params={"refresh": "true"} if refresh else None, auth=acting_for(user_id)
-        )
-        if resp.status_code in (404, 409):
-            return None
-        resp.raise_for_status()
-        body = resp.json()
-        return body["header_name"], body["header_value"]

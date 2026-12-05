@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
@@ -15,7 +14,6 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent/mcpcredential"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/common"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type probeResult struct {
@@ -32,108 +30,75 @@ type probeResult struct {
 	started       time.Time
 }
 
-type observeChallenge struct {
-	http.RoundTripper
-	mu        sync.Mutex
-	status    int
-	challenge string
-}
-
-func (o *observeChallenge) RoundTrip(r *http.Request) (*http.Response, error) {
-	res, err := o.RoundTripper.RoundTrip(r)
-	if err == nil && res.StatusCode >= 400 {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		o.status = res.StatusCode
-		o.challenge = res.Header.Get("WWW-Authenticate")
-	}
-	return res, err
-}
-
 func (s *Service) inspectConnector(ctx context.Context, c connector, user, secret string) probeResult {
-	started := common.UTC()
-	result := probeResult{Status: "unreachable", SuggestedAuth: "none", Tools: []toolInfo{}, started: started}
-	timeout := 12 * time.Second
-	if c.Builtin {
-		timeout = 5 * time.Second
+	result := probeResult{Status: "unreachable", SuggestedAuth: "none", Tools: []toolInfo{}, started: common.UTC()}
+	gateway := s.cfg.Connectors.Gateway
+	if gateway == nil {
+		result.Error = ptr("MCP gateway is not configured")
+		return result
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
 	defer cancel()
-	policy := s.cfg.Connectors.policy
-	var u *url.URL
-	var err error
-	name, valueToSend := "", ""
-	if c.Builtin {
-		u, err = policy.parse(s.builtinURL(c))
-		name, valueToSend = auth.IdentityHeader, s.cfg.Connectors.Identity.Mint(user)
-	} else {
-		u, err = policy.check(ctx, common.Value(c.URL))
+	address, name, value := gateway.toolURL(), "", ""
+	if !c.Builtin {
+		target, err := s.cfg.Connectors.policy.target(common.Value(c.URL))
+		if err != nil {
+			result.Status, result.Error = "error", ptr("Connector address is not permitted")
+			return result
+		}
+		address = target.String()
+		if slug := suggestConnectorHost(target); slug != "" {
+			result.Slug = ptr(slug)
+		}
 		if secret != "" {
 			var prefix string
 			name, prefix = c.headers()
 			if common.Value(c.AuthType) == "oauth2" {
 				name, prefix = "Authorization", "Bearer "
 			}
-			valueToSend = prefix + secret
+			value = prefix + secret
 		}
 	}
+	result.URL = ptr(address)
+	inspected, err := gateway.inspect(ctx, c, user, address, name, value)
 	if err != nil {
-		result.Status, result.Error = "error", ptr("Connector address is not permitted")
+		result.Error = ptr("Could not reach the MCP gateway")
 		return result
 	}
-	result.URL = ptr(u.String())
-	result.Slug = ptr(suggestConnectorHost(u))
-	if *result.Slug == "" {
-		result.Slug = nil
+	if !inspected.OK {
+		return probeFailure(result, c, inspected.Initialized, inspected.Status, inspected.Challenge)
 	}
-	client := policy.client(u, name, valueToSend, c.Builtin)
-	observer := &observeChallenge{RoundTripper: client.Transport}
-	client.Transport = observer
-	var transport mcp.Transport = &mcp.StreamableClientTransport{Endpoint: u.String(), HTTPClient: client, MaxRetries: -1, DisableStandaloneSSE: true, MaxEventSize: 1 << 20}
-	if common.Value(c.Transport) == "sse" {
-		transport = &mcp.SSEClientTransport{Endpoint: u.String(), HTTPClient: client, MaxEventSize: 1 << 20}
-	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "kAI Desktop", Version: "1"}, nil).Connect(ctx, transport, nil)
-	if err != nil {
-		observer.mu.Lock()
-		defer observer.mu.Unlock()
-		if observer.status == 401 || observer.status == 403 {
-			result.Status, result.RequiresAuth, result.SuggestedAuth = "unauthorized", true, "header"
-			challenge := strings.ToLower(observer.challenge)
-			if strings.Contains(challenge, "resource_metadata") || common.Value(c.AuthType) == "oauth2" {
-				result.SuggestedAuth = "oauth2"
-			}
-			if matches := challengeScope.FindStringSubmatch(observer.challenge); len(matches) > 1 {
-				result.Scopes = strings.Fields(matches[1])
-			}
-			result.Error = ptr("Connector requires authorization")
-		} else if observer.status >= 400 {
-			result.Status, result.Error = "error", ptr("Connector rejected MCP initialization")
-		} else {
-			result.Error = ptr("Could not initialize MCP connector")
-		}
-		return result
-	}
-	defer session.Close()
-	if initialized := session.InitializeResult(); initialized != nil && initialized.ServerInfo != nil {
-		result.Server = ptr(initialized.ServerInfo.Name)
+	result.Server = inspected.Server
+	if result.Server != nil {
 		if slug := suggestSlug(*result.Server); slug != "" {
 			result.Slug = ptr(slug)
 		}
 	}
-	for tool, err := range session.Tools(ctx, nil) {
-		if err != nil {
-			result.Status, result.Error = "error", ptr("Connector did not return its tools")
-			return result
-		}
-		result.Tools = append(result.Tools, toolInfo{
-			Name: tool.Name, Title: tool.Title, Description: tool.Description, InputSchema: tool.InputSchema,
-		})
-		if len(result.Tools) >= 1024 {
-			break
-		}
+	if inspected.Tools != nil {
+		result.Tools = inspected.Tools
 	}
 	result.Status, result.OK = "ok", true
+	return result
+}
+
+func probeFailure(result probeResult, c connector, initialized bool, status int, challenge string) probeResult {
+	switch {
+	case initialized:
+		result.Status, result.Error = "error", ptr("Connector did not return its tools")
+	case status == 401 || status == 403:
+		result.Status, result.RequiresAuth, result.SuggestedAuth = "unauthorized", true, "header"
+		if strings.Contains(strings.ToLower(challenge), "resource_metadata") || common.Value(c.AuthType) == "oauth2" {
+			result.SuggestedAuth = "oauth2"
+		}
+		if matches := challengeScope.FindStringSubmatch(challenge); len(matches) > 1 {
+			result.Scopes = strings.Fields(matches[1])
+		}
+		result.Error = ptr("Connector requires authorization")
+	case status >= 400:
+		result.Status, result.Error = "error", ptr("Connector rejected MCP initialization")
+	default:
+		result.Error = ptr("Could not initialize MCP connector")
+	}
 	return result
 }
 
@@ -175,7 +140,7 @@ func (s *Service) testConnector(w http.ResponseWriter, r *http.Request, p auth.P
 	}
 	var secret string
 	if common.Value(c.AuthType) != "none" && !c.Builtin {
-		grant, err := s.credentialGrant(ctx, c.ID, p, false)
+		grant, err := s.credentialGrant(ctx, c.ID, p, false, nil)
 		if err == nil {
 			secret = grant.secret
 		} else {
@@ -224,24 +189,4 @@ func (s *Service) recordProbe(ctx context.Context, c *connector, user string, re
 		}
 		return update.Exec(ctx)
 	})
-}
-
-func (s *Service) shouldProbeBuiltin(address string) bool {
-	s.builtinMu.Lock()
-	defer s.builtinMu.Unlock()
-	if time.Now().Before(s.builtinRetry[address]) {
-		return false
-	}
-	s.builtinRetry[address] = time.Now().Add(5 * time.Second)
-	return true
-}
-
-func (s *Service) noteBuiltinProbe(address string, success bool) {
-	s.builtinMu.Lock()
-	defer s.builtinMu.Unlock()
-	if success {
-		delete(s.builtinRetry, address)
-	} else {
-		s.builtinRetry[address] = time.Now().Add(time.Minute)
-	}
 }

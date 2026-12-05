@@ -24,6 +24,7 @@ services:
     environment:
       DATABASE_URL: postgres://calendar:${CALENDAR_DB_PASSWORD:?Set CALENDAR_DB_PASSWORD}@postgres:5432/calendar?sslmode=disable
       CALENDAR_ENCRYPTION_KEY: ${CALENDAR_ENCRYPTION_KEY:?Set CALENDAR_ENCRYPTION_KEY}
+      MCP_GATEWAY_SIGNING_KEY: ${MCP_GATEWAY_SIGNING_KEY:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-kai-desktop}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-kai-api}

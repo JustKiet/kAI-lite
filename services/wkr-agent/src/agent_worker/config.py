@@ -104,19 +104,17 @@ class Settings(BaseSettings):
     IDENTITY_SERVICE_URL: str = "http://localhost:8003"
 
     # --- MCP (tools from the agent's connectors, resolved per user via agent-service) ---
+    MCP_GATEWAY_URL: str = "http://localhost:8006"
     # Cap on MCP tools handed to the model, to protect the prompt budget.
     MCP_MAX_TOOLS_PER_AGENT: int = 128
     MCP_CONNECT_TIMEOUT_SECONDS: float = 8.0
     MCP_SSE_READ_TIMEOUT_SECONDS: float = 30.0
     MCP_TOOLS_FETCH_TIMEOUT_SECONDS: float = 15.0
-    # Ceiling on the whole tool-fetch phase, not just one server — without it,
-    # N slow servers stack up to N × the per-server timeout before any token.
-    MCP_GET_TOOLS_DEADLINE_SECONDS: float = 45.0
     # Cache bounds: entries hold live MCP clients, so the map must not grow
     # forever, and a TTL is what lets an edited MCP config take effect without
     # restarting the worker.
     MCP_CACHE_MAX_ENTRIES: int = 128
-    MCP_CACHE_TTL_SECONDS: float = 300.0
+    MCP_CACHE_TTL_SECONDS: float = 30.0
 
     # --- Sandbox (Daytona), one per conversation, resumed across turns ---
     # When true (and DAYTONA_API_KEY set), runs get the conversation's sandbox

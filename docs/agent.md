@@ -5,7 +5,7 @@
 ## Local setup
 
 1. Complete [Identity setup](identity.md) so the desktop client can sign in through Authelia.
-2. Fill the Agent Service section of `.env.example` in your local `.env`. Generate independent values for `AGENT_DB_PASSWORD`, `S3_ACCESS_KEY`, and `S3_SECRET_KEY` with `openssl rand -hex 32`. Generate `MCP_ENCRYPTION_KEY` with `openssl rand -base64 32 | tr '+/' '-_'`.
+2. Fill the Agent Service and MCP gateway settings in your local `.env`. Generate independent values for `AGENT_DB_PASSWORD`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, and `MCP_GATEWAY_SIGNING_KEY` with `openssl rand -hex 32`. Generate `MCP_ENCRYPTION_KEY` with `openssl rand -base64 32 | tr '+/' '-_'`.
 3. Start the stack from the repository root.
 
    ```sh
@@ -26,9 +26,11 @@ The Compose overlay creates a dedicated `agent` database and role on the identit
 | `PUBLIC_BASE_URL` | Browser-facing URL of the Agent Service or gateway. OAuth providers return to `/mcp-connectors/oauth/callback`. An HTTPS base enables the OAuth client metadata document. |
 | `OAUTH_RETURN_ORIGINS`, `CORS_ALLOW_ORIGINS` | Comma-separated OAuth redirect and API CORS origins. Defaults are `http://localhost:1420,tauri://localhost,http://tauri.localhost`. |
 | `MCP_INTERNAL_HOST_ALLOWLIST` | Comma-separated hostnames trusted for private network connections and plain HTTP. External connector registration, probe, and OAuth discovery use the outbound URL policy. |
-| `EXA_API_KEY`, `BUILTIN_EXA_MCP_URL`, `BUILTIN_DOCUMENTS_MCP_URL`, `BUILTIN_CALENDAR_MCP_URL` | Optional built-in MCP connectors. An Exa key enables the local `/mcp/exa` tool. Documents and Calendar use the configured services. |
+| `MCP_GATEWAY_URL`, `MCP_GATEWAY_SIGNING_KEY` | Internal gateway address and signing key for connector inspection, the built-in catalog, and upstream credential grants. |
 
-The desktop API uses an Authelia access token and Identity's principal resolver. The [Agent Worker](../services/wkr-agent/README.md) sets `AGENT_SERVICE_URL` to `http://svc-agent-mgmt:8002` in Compose and sends a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` and `/mcp/exa` on the service network when configuring a gateway. OAuth callbacks and the client metadata document are public routes.
+The desktop API uses an Authelia access token and Identity's principal resolver. The [Agent Worker](../services/wkr-agent/README.md) sets `AGENT_SERVICE_URL` to `http://svc-agent-mgmt:8002` in Compose and sends a signed `X-Platform-Identity` naming the acting user. Keep `/internal/*` on the service network. OAuth callbacks and the client metadata document are public routes.
+
+The [MCP gateway](mcp-gateway.md) supplies the built-in tool catalog and handles connector discovery, execution, and probes. Agent Management stores connector records and issues credentials to the gateway using a separate signing key.
 
 Agent and skill visibility is fixed at creation. The management lists include hidden resources the caller may edit. The default lists follow workspace membership. A skill or connector linked by an agent manager is available through that agent to authorized runners. Connector credentials stay with the user who supplied them. If a connector's URL, authentication type, or credential header changes, users reconnect to the new configuration.
 
@@ -41,7 +43,8 @@ Agent and skill visibility is fixed at creation. The management lists include hi
 | `/skills/upload-url`, `/skills/confirm-upload` | Request a 30-minute presigned ZIP PUT, upload to SeaweedFS, then confirm. ZIP validation checks paths, file types, sizes, and the root `SKILL.md` before making the skill available. |
 | `/agents/{id}/skills`, `/agents/{id}/skills/{skill_id}`, `/agents/{id}/skills/bundle` | Manage skill attachments and resolve the files for a run. |
 | `/mcp-connectors`, `/agents/{id}/connectors` | Manage definitions, probe or test servers, attach connectors with a tool allowlist, and connect with a static header or OAuth. |
-| `/internal/agents/{id}/toolset`, `/internal/connectors/{id}/credential` | Resolve the worker's connections and grant one caller's credential. Both require a signed platform identity with an acting user. |
+| `/internal/agents/{id}/toolset` | Resolve connector metadata and connection prompts for a worker turn. Requires a signed platform identity with an acting user. |
+| `/internal/mcp-gateway/agents/{id}/toolset`, `/internal/mcp-gateway/agents/{id}/connectors/{id}/credential` | Resolve upstream MCP connections and issue a connector credential to the gateway. Requires a gateway signature with an acting user. |
 | `/models`, `/health` | Retrieve the model catalog and check service liveness. |
 
 ## Migrating existing data

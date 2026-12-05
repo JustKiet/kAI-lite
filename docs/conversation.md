@@ -22,7 +22,7 @@ The overlay provisions the dedicated `conversation` database and role on the exi
 | `CONVERSATION_AMQP_URL` | Optional external broker, including the matching vhost. Set the same broker and vhost on the Worker. |
 | `CHECKPOINT_QUEUE` and `SANDBOX_CLEANUP_QUEUE` | Default to `checkpoint_queue` and `sandbox_cleanup_queue`. `CHECKPOINT_PREFETCH` defaults to `16`. |
 | `CONVERSATION_S3_BUCKET_NAME` | Defaults to `conversation-artifacts`. `S3_PUBLIC_ENDPOINT` signs browser PUTs and GETs. `S3_WORKER_ENDPOINT` signs Worker PUTs. Both hosts must be reachable by their callers. |
-| `KNOWLEDGE_SERVICE_URL` | Enables signed document cleanup calls to Knowledge. Set it to the reachable Knowledge service when migrating that integration. |
+| `KNOWLEDGE_SERVICE_URL` | Enables signed cleanup of conversation and project uploads. The [Knowledge overlay](../services/svc-knowledge/README.md) sets it automatically. |
 | `HISTORY_MAX_LIMIT` | Caps plain replay at `500` messages by default. |
 | `ACTIVE_RUN_WINDOW_SECONDS` | Defaults to `2400` seconds. This filters the active run shown in the UI. The settlement endpoint uses the durable run state. |
 | `CONVERSATION_UPLOAD_BYTES_LIMIT` | Caps the multipart file body at `209715200` bytes by default. Presigned PUTs go directly to object storage. |

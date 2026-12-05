@@ -13,12 +13,15 @@ services:
         condition: service_started
       svc-agent-mgmt:
         condition: service_started
+      svc-mcp-gateway:
+        condition: service_healthy
       svc-conversation:
         condition: service_started
     environment:
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
       IDENTITY_SERVICE_URL: http://svc-identity:8003
       AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
       CONVERSATION_SERVICE_URL: http://svc-conversation:8001
       KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
       WORKER_AMQP_URL: ${WORKER_AMQP_URL:-${CHAT_AMQP_URL:-${CONVERSATION_AMQP_URL:-}}}

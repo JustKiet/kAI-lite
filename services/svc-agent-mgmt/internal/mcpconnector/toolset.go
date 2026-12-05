@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
@@ -71,7 +72,7 @@ func (s *Service) copyConnectors(ctx context.Context, db *ent.Client, from, to s
 	}
 	for _, link := range links {
 		c := link.Connector
-		if !auth.CanSee(c.Scope.Resource(c.OwnerID), p) || (c.Builtin && s.builtinURL(c) == "") {
+		if !auth.CanSee(c.Scope.Resource(c.OwnerID), p) {
 			continue
 		}
 		if _, err := putConnectorLink(ctx, db, to, c.ID, link.Tools); err != nil {
@@ -154,13 +155,14 @@ func (s *Service) detachConnector(w http.ResponseWriter, r *http.Request, p auth
 }
 
 type connection struct {
-	ID        string   `json:"connector_id"`
-	Slug      string   `json:"slug"`
-	Name      string   `json:"name"`
-	URL       string   `json:"url"`
-	Transport string   `json:"transport"`
-	Auth      string   `json:"auth"`
-	Tools     []string `json:"enabled_tools"`
+	ID         string   `json:"connector_id"`
+	Slug       string   `json:"slug"`
+	Name       string   `json:"name"`
+	URL        string   `json:"url"`
+	Transport  string   `json:"transport"`
+	Auth       string   `json:"auth"`
+	BuiltinKey string   `json:"builtin_key,omitempty"`
+	Tools      []string `json:"enabled_tools"`
 }
 type connectorPrompt struct {
 	ID        string `json:"connector_id"`
@@ -196,14 +198,13 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		kind, address := common.Value(c.AuthType), common.Value(c.URL)
 		prompt := connectorPrompt{ID: c.ID, Name: common.Value(c.Name), Slug: c.Slug, Auth: kind, ToolCount: len(c.Tools)}
 		if c.Builtin {
-			address = s.builtinURL(c)
-			if address == "" {
+			if common.Value(c.BuiltinKey) == "" {
 				continue
 			}
-			kind = "builtin"
+			kind, address = "builtin", ""
 			revisions = append(revisions, revision{Connector: c.UpdatedAt})
 		} else {
-			url, err := s.cfg.Connectors.policy.check(ctx, address)
+			url, err := s.cfg.Connectors.resolveTarget(ctx, address)
 			if err != nil {
 				prompt.Reason = "Its address is not permitted."
 				result.Missing = append(result.Missing, prompt)
@@ -228,7 +229,10 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		if len(tools) == 0 {
 			tools = nil
 		}
-		result.Connections = append(result.Connections, connection{c.ID, c.Slug, common.Value(c.Name), address, common.Value(c.Transport), kind, tools})
+		result.Connections = append(result.Connections, connection{
+			ID: c.ID, Slug: c.Slug, Name: common.Value(c.Name), URL: address, Transport: common.Value(c.Transport),
+			Auth: kind, BuiltinKey: common.Value(c.BuiltinKey), Tools: tools,
+		})
 	}
 	if len(links) > 0 {
 		data, err := json.Marshal([]any{result.Connections, result.Missing, revisions})
@@ -237,6 +241,11 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		}
 		sum := sha256.Sum256(data)
 		result.Version = hex.EncodeToString(sum[:])
+	}
+	if !strings.HasPrefix(r.URL.Path, "/internal/mcp-gateway/") {
+		for i := range result.Connections {
+			result.Connections[i].URL = ""
+		}
 	}
 	httpapi.Respond(w, 200, result)
 	return nil
@@ -248,10 +257,26 @@ type credentialHeader struct {
 	secret string
 }
 
-func (s *Service) issueCredential(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
-	grant, err := s.credentialGrant(r.Context(), r.PathValue("connector_id"), p, common.Wants(r, "refresh"))
+func (s *Service) issueGatewayCredential(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
+	var input struct {
+		URL     string `json:"url"`
+		Refresh bool   `json:"refresh"`
+	}
+	if err := httpapi.Decode(w, r, &input); err != nil {
+		return err
+	}
+	if input.URL == "" {
+		return httpapi.Invalid("Connector URL is required")
+	}
+	ctx := r.Context()
+	a, err := agent.Require(ctx, s.db, r.PathValue("agent_id"), p, false)
+	if err != nil {
+		return err
+	}
+	scope := &credentialScope{agentID: a.ID, url: input.URL}
+	grant, err := s.credentialGrant(ctx, r.PathValue("connector_id"), p, input.Refresh, scope)
 	if err == nil {
-		httpapi.Respond(w, 200, grant)
+		httpapi.Respond(w, http.StatusOK, grant)
 	}
 	return err
 }

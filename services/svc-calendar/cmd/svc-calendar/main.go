@@ -75,6 +75,16 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var gateway *auth.ServiceIdentity
+	if key := os.Getenv("MCP_GATEWAY_SIGNING_KEY"); key != "" {
+		if key == os.Getenv("INTERNAL_SIGNING_KEY") {
+			return errors.New("MCP_GATEWAY_SIGNING_KEY must be independent of INTERNAL_SIGNING_KEY")
+		}
+		gateway, err = auth.NewServiceIdentity("svc-mcp-gateway", key)
+		if err != nil {
+			return err
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -85,7 +95,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	defer service.Close()
-	handler := service.Handler(auth.Authenticator{Tokens: tokens, Identity: identity, Resolver: resolver}, origins)
+	handler := service.Handler(auth.Authenticator{Tokens: tokens, Identity: identity, Resolver: resolver}, origins, gateway)
 	server := &http.Server{
 		Addr: env("CALENDAR_ADDR", ":8005"), Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10,

@@ -73,20 +73,11 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	connectors.Identity = signer
+	connectors.Gateway, err = mcpconnector.NewGatewayConfig(os.Getenv("MCP_GATEWAY_URL"), os.Getenv("MCP_GATEWAY_SIGNING_KEY"), os.Getenv("INTERNAL_SIGNING_KEY"))
+	if err != nil {
+		return err
+	}
 	connectors.ReturnOrigins = csv(env("OAUTH_RETURN_ORIGINS", desktopOrigins))
-	connectors.ExaKey = os.Getenv("EXA_API_KEY")
-	if connectors.ExaKey != "" {
-		connectors.Builtins = append(connectors.Builtins, mcpconnector.Builtin{Key: "exa", Name: "Web Search (EXA)", Description: "Web search using EXA with source URLs.", URL: env("BUILTIN_EXA_MCP_URL", "http://localhost:8002/mcp/exa")})
-	}
-	for _, builtin := range []mcpconnector.Builtin{
-		{Key: "documents", Name: "Documents", Description: "Search and read the knowledge base.", URL: os.Getenv("BUILTIN_DOCUMENTS_MCP_URL")},
-		{Key: "calendar", Name: "Calendar", Description: "Calendar events, attendees and recurrence.", URL: os.Getenv("BUILTIN_CALENDAR_MCP_URL")},
-	} {
-		if builtin.URL != "" {
-			connectors.Builtins = append(connectors.Builtins, builtin)
-		}
-	}
 	uploadLimit, err := strconv.ParseInt(env("SKILL_UPLOAD_BYTES_LIMIT", "52428800"), 10, 64)
 	if err != nil || uploadLimit <= 0 || uploadLimit > 100<<20 {
 		return errors.New("SKILL_UPLOAD_BYTES_LIMIT must be between 1 and 104857600")

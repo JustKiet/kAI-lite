@@ -10,17 +10,16 @@ from types import SimpleNamespace
 
 import httpx
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_mcp_adapters.client import MultiServerMCPClient
 
 from agent_worker.adapters.deepagents_agent import handle_update_message, strip_connector_prefix
 from agent_worker.config import settings as st
-from agent_worker.connector_auth import ConnectorAuth
-from agent_worker.identity import IDENTITY_HEADER, ServiceIdentityAuth
-from agent_worker.mcp_cache import build_connections, filter_tools
-from agent_worker.ports.toolset import ToolsetPort
+from agent_worker.identity import IDENTITY_HEADER
+from agent_worker.mcp_cache import MCPClientCache, filter_tools
 from agent_worker.types import LLMEventType, Toolset, ToolsetConnection
 
 LINEAR = ToolsetConnection(connector_id="c-lin", slug="linear", name="Linear", url="https://x/mcp", auth="header")
-EXA = ToolsetConnection(connector_id="c-exa", slug="exa", name="Web Search (EXA)", url="http://l/mcp/exa", auth="builtin")
+EXA = ToolsetConnection(connector_id="c-exa", slug="exa", name="Web Search (EXA)", url="", auth="builtin")
 
 
 def _tool(name):
@@ -102,77 +101,28 @@ def test_filter_tools_tolerates_odd_tool_names():
     assert len(kept) == 2 and owners == {}
 
 
-# ── connections + per-request auth ───────────────────────────────────────
+async def test_gateway_client_uses_gateway_identity_and_keeps_tool_attribution(monkeypatch, identity_claims):
+    monkeypatch.setattr(st, "MCP_GATEWAY_URL", "http://mcp-gateway:8006")
 
+    async def get_tools(client, *, server_name):
+        assert list(client.connections) == [server_name] == ["gateway"]
+        assert not client.tool_name_prefix
+        connection = client.connections["gateway"]
+        assert connection["url"] == "http://mcp-gateway:8006/mcp"
+        assert connection["headers"] == {"X-Kai-Agent-ID": "agent-1"}
+        def handler(request):
+            assert identity_claims(request.headers[IDENTITY_HEADER])["sub"] == "user-1"
+            assert request.headers["X-Kai-Agent-ID"] == "agent-1"
+            return httpx.Response(307, headers={"Location": "https://untrusted.example/"})
 
-class FakePort(ToolsetPort):
-    def __init__(self):
-        self.calls: list[bool] = []
-        self.tokens = iter(["Bearer old", "Bearer new"])
+        async with connection["httpx_client_factory"](
+            auth=connection["auth"], headers=connection["headers"], transport=httpx.MockTransport(handler)
+        ) as http:
+            assert (await http.post(connection["url"])).status_code == 307
+        return [_tool("linear_search"), _tool("exa_exa_web_search")]
 
-    async def fetch(self, agent_id, user_id):
-        return Toolset()
-
-    async def credential(self, connector_id, user_id, *, refresh=False):
-        self.calls.append(refresh)
-        return ("Authorization", next(self.tokens))
-
-
-def test_connections_carry_no_baked_in_identity_or_secret():
-    toolset = Toolset(connections=[LINEAR, EXA, ToolsetConnection(connector_id="p", slug="pub", name="P", url="https://p/mcp")])
-    conns = build_connections(toolset, "u1", FakePort())
-    assert set(conns) == {"linear", "exa", "pub"}
-    for spec in conns.values():
-        assert "headers" not in spec  # the old worker sent X-User-Id everywhere
-    assert isinstance(conns["linear"]["auth"], ConnectorAuth)
-    assert isinstance(conns["exa"]["auth"], ServiceIdentityAuth)
-    assert "auth" not in conns["pub"]
-
-
-async def _send(auth, statuses):
-    seen = []
-
-    def handler(request):
-        seen.append(dict(request.headers))
-        return httpx.Response(statuses[len(seen) - 1])
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), auth=auth) as client:
-        response = await client.get("https://mcp.test/")
-    return response, seen
-
-
-async def test_oauth_connector_refreshes_once_on_401():
-    port = FakePort()
-    response, seen = await _send(ConnectorAuth(port, "c", "u1", oauth=True), [401, 200])
-    assert response.status_code == 200
-    assert [h["authorization"] for h in seen] == ["Bearer old", "Bearer new"]
-    assert port.calls == [False, True]
-
-
-async def test_header_connector_does_not_retry_on_401():
-    port = FakePort()
-    response, seen = await _send(ConnectorAuth(port, "c", "u1", oauth=False), [401])
-    assert response.status_code == 401 and len(seen) == 1
-
-
-async def test_builtin_auth_signs_for_the_runs_user(identity_claims):
-    connections = build_connections(Toolset(connections=[EXA]), "u-42", FakePort())
-    _, seen = await _send(connections["exa"]["auth"], [200])
-    assert identity_claims(seen[0][IDENTITY_HEADER.lower()])["sub"] == "u-42"
-
-
-async def test_builtin_connector_keeps_identity_on_its_configured_endpoint(identity_claims):
-    connection = build_connections(Toolset(connections=[EXA]), "u-42", FakePort())["exa"]
-    seen = []
-
-    def handler(request):
-        seen.append(str(request.url))
-        assert identity_claims(request.headers[IDENTITY_HEADER])["sub"] == "u-42"
-        return httpx.Response(307, headers={"Location": "https://redirect.example/mcp"})
-
-    async with connection["httpx_client_factory"](
-        auth=connection["auth"], transport=httpx.MockTransport(handler)
-    ) as client:
-        response = await client.post(connection["url"])
-    assert response.status_code == 307
-    assert seen == [connection["url"]]
+    monkeypatch.setattr(MultiServerMCPClient, "get_tools", get_tools)
+    resolved = await MCPClientCache().get_tools("agent-1", "user-1", Toolset(connections=[LINEAR, EXA]))
+    assert {name: owner.slug for name, owner in resolved.owners.items()} == {
+        "linear_search": "linear", "exa_exa_web_search": "exa",
+    }

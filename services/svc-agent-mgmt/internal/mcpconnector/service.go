@@ -2,8 +2,7 @@ package mcpconnector
 
 import (
 	"context"
-	"sync"
-	"time"
+	"net/http"
 
 	platformauth "github.com/JustKiet/kai-desktop/libs/platform-auth"
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/ent"
@@ -16,15 +15,13 @@ type Config struct {
 }
 
 type Service struct {
-	db           *ent.Client
-	api          *httpapi.API
-	cfg          Config
-	builtinMu    sync.Mutex
-	builtinRetry map[string]time.Time
+	db  *ent.Client
+	api *httpapi.API
+	cfg Config
 }
 
 func New(db *ent.Client, api *httpapi.API, cfg Config) *Service {
-	return &Service{db: db, api: api, cfg: cfg, builtinRetry: make(map[string]time.Time)}
+	return &Service{db: db, api: api, cfg: cfg}
 }
 
 func (s *Service) RegisterRoutes(router *gin.Engine) {
@@ -46,9 +43,22 @@ func (s *Service) RegisterRoutes(router *gin.Engine) {
 	register(router, "PUT", "/agents/:agent_id/connectors/:connector_id", secure(s.attachConnector))
 	register(router, "DELETE", "/agents/:agent_id/connectors/:connector_id", secure(s.detachConnector))
 	register(router, "GET", "/internal/agents/:agent_id/toolset", secure(s.toolset))
-	register(router, "POST", "/internal/connectors/:connector_id/credential", secure(s.issueCredential))
-	if s.cfg.Connectors.ExaKey != "" {
-		router.Any("/mcp/exa", gin.WrapH(s.api.Auth.MCPIdentity(s.exaHandler())))
+	if gateway := s.cfg.Connectors.Gateway; gateway != nil {
+		api := *s.api
+		api.Auth.Identity = gateway.identity
+		gatewayOnly := func(fn httpapi.Action) http.HandlerFunc {
+			handle := api.Secure(fn)
+			return func(w http.ResponseWriter, r *http.Request) {
+				claims, err := api.Auth.Service(r)
+				if err != nil || claims.Service != "svc-mcp-gateway" {
+					api.Failure(w, r, platformauth.ErrUnauthenticated)
+					return
+				}
+				handle(w, r)
+			}
+		}
+		register(router, "GET", "/internal/mcp-gateway/agents/:agent_id/toolset", gatewayOnly(s.toolset))
+		register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/credential", gatewayOnly(s.issueGatewayCredential))
 	}
 }
 

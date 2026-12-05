@@ -1,4 +1,9 @@
 services:
+  svc-mcp-gateway:
+    extends:
+      file: compose.mcp-gateway.yaml
+      service: svc-mcp-gateway
+
   agent-db-init:
     image: postgres:17-alpine
     depends_on:
@@ -54,10 +59,8 @@ services:
       OAUTH_RETURN_ORIGINS: ${OAUTH_RETURN_ORIGINS:-}
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
       MCP_INTERNAL_HOST_ALLOWLIST: ${MCP_INTERNAL_HOST_ALLOWLIST:-}
-      EXA_API_KEY: ${EXA_API_KEY:-}
-      BUILTIN_EXA_MCP_URL: ${BUILTIN_EXA_MCP_URL:-http://svc-agent-mgmt:8002/mcp/exa}
-      BUILTIN_DOCUMENTS_MCP_URL: ${BUILTIN_DOCUMENTS_MCP_URL:-}
-      BUILTIN_CALENDAR_MCP_URL: ${BUILTIN_CALENDAR_MCP_URL:-}
+      MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
+      MCP_GATEWAY_SIGNING_KEY: ${MCP_GATEWAY_SIGNING_KEY:?Set MCP_GATEWAY_SIGNING_KEY}
     ports:
       - "127.0.0.1:${AGENT_PORT:-8002}:8002"
     volumes:

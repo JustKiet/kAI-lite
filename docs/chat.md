@@ -12,7 +12,7 @@
    curl -fsS http://127.0.0.1:8000/health
    ```
 
-3. Add `-f compose.worker.yaml` to start the [Agent Worker](../services/wkr-agent/README.md) and run a test turn. The overlay shares the broker, Redis, and signing key with Chat and Conversation. Set `KNOWLEDGE_SERVICE_URL` when a compatible Knowledge service is available to enable document readiness checks.
+3. Add `-f compose.worker.yaml` to start the [Agent Worker](../services/wkr-agent/README.md) and run a test turn. The overlay shares the broker, Redis, and signing key with Chat and Conversation. Add `-f compose.knowledge.yaml` to enable document readiness checks. [Knowledge setup](../services/svc-knowledge/README.md)
 
 Route `/chat/*` through the desktop gateway to Chat. Forward the client's Authelia bearer token, disable SSE proxy buffering, and allow long-lived responses. A closed SSE connection leaves the Worker running.
 

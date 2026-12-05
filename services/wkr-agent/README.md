@@ -36,14 +36,14 @@ curl -fsS "http://127.0.0.1:8001/conversations/$CONVERSATION_ID/messages/rich" \
 | Conversation | Waits for earlier turns to settle before replaying history. It also reads and updates conversation sandbox bindings and uploads artifact bytes when Daytona is enabled. |
 | Agent management | Loads the selected agent, skills, model catalog, and MCP toolset. Built-in connector calls carry platform identity. Third-party connectors use the caller's configured credential where required. |
 | Identity | Fetches consent-filtered user context. Timezone and location are available only when the user has granted the respective consent. |
-| Knowledge | Optional. Set `KNOWLEDGE_SERVICE_URL` to a trusted, compatible service that accepts signed platform identities to enable document mentions and conversation upload context. |
+| Knowledge | The [Knowledge overlay](../svc-knowledge/README.md) sets `KNOWLEDGE_SERVICE_URL` to enable document mentions and conversation upload context. For a separate deployment, set it to the trusted Knowledge API. |
 
 Authelia authenticates the desktop user. Job payloads carry the application user ID from `svc-identity`. Each trusted backend request is signed with the shared `INTERNAL_SIGNING_KEY` and carries a five-minute `X-Platform-Identity` with `svc=wkr-agent` and the kAI user ID in `sub`. The worker-local signer implements the wire format in [the Go platform auth package](../../libs/platform-auth/service.go). The RabbitMQ broker and queues belong on the trusted backend network because the worker acts for the user named in each message.
 
 ### Optional integrations and controls
 
 - When using an external broker, point Chat, Conversation, and the worker at the same broker and virtual host. Compose passes `WORKER_AMQP_URL`, then `CHAT_AMQP_URL`, then `CONVERSATION_AMQP_URL` in order of precedence. With all three empty, it uses the overlay's RabbitMQ credentials. Keep the queue names, Redis database, stream prefix, and cancellation channel aligned across services.
-- Set `BUILTIN_CALENDAR_MCP_URL=http://svc-calendar:8005/mcp/calendar` when adding [the Calendar overlay](../../docs/calendar.md). Exa uses `EXA_API_KEY`. The Documents MCP connector uses `BUILTIN_DOCUMENTS_MCP_URL`.
+- `MCP_GATEWAY_URL` selects the worker's MCP endpoint. Compose sets it to `http://svc-mcp-gateway:8006`. Configure Calendar and Exa in the [gateway runbook](../../docs/mcp-gateway.md).
 - Set `USE_SANDBOX=true` and `DAYTONA_API_KEY` for Daytona. The image includes the sandbox dependencies. Sandboxes are created on demand and reused within a conversation. Conversation uploads are visible under `/workspace/uploads/`, and files written to `/workspace/outputs/` can become artifacts. Use `DAYTONA_SNAPSHOT` or `DAYTONA_IMAGE` to select the sandbox toolchain.
 - `WORKER_CONCURRENCY` sets in-flight turns per process. `WORKER_DRAIN_SECONDS` is the graceful shutdown window. When increasing it, increase `WORKER_STOP_GRACE_PERIOD` to leave time for the worker to close its connections.
 - Both skills and sandbox file operations may depend on signed SeaweedFS URLs. `S3_WORKER_ENDPOINT` must be reachable from the worker. Compose defaults to `http://seaweedfs:8333`.

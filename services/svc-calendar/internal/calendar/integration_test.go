@@ -19,7 +19,6 @@ import (
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
 	"github.com/fernet/fernet-go"
 	"github.com/google/uuid"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type testPrincipals struct{}
@@ -70,10 +69,12 @@ func assertStatus(t *testing.T, response *httptest.ResponseRecorder, status int)
 
 func TestCalendarAuthenticationAndPreflight(t *testing.T) {
 	authn := testIdentity(t)
-	handler := (&Service{}).Handler(authn, []string{"http://localhost:1420"})
+	gateway := testGatewayIdentity(t)
+	handler := (&Service{}).Handler(authn, []string{"http://localhost:1420"}, gateway.Identity)
 	assertStatus(t, call(handler, authn, "", "GET", "/health", ""), 200)
 	assertStatus(t, call(handler, authn, "", "GET", "/calendar/calendars", ""), 401)
-	assertStatus(t, call(handler, authn, "", "POST", "/mcp/calendar", ""), 401)
+	assertStatus(t, call(handler, authn, "", "POST", "/mcp/calendar", ""), 404)
+	assertStatus(t, call(handler, authn, "bob", "GET", "/internal/calendar/calendars", ""), 401)
 
 	req := httptest.NewRequest("OPTIONS", "/calendar/events", nil)
 	req.Header.Set("Origin", "http://localhost:1420")
@@ -148,7 +149,8 @@ func TestCalendarAgainstPostgres(t *testing.T) {
 	}
 	defer service.Close()
 	authn := testIdentity(t)
-	handler := service.Handler(authn, nil)
+	gateway := testGatewayIdentity(t)
+	handler := service.Handler(authn, nil, gateway.Identity)
 	get := func(user, path string) *httptest.ResponseRecorder {
 		return call(handler, authn, user, "GET", path, "")
 	}
@@ -248,45 +250,39 @@ func TestCalendarAgainstPostgres(t *testing.T) {
 		t.Fatalf("series truncation and deletion left unexpected events: %+v", rows)
 	}
 
-	checkMCP(t, ctx, handler, authn)
+	checkGatewayHTTP(t, handler, gateway)
 }
 
-func checkMCP(t *testing.T, ctx context.Context, handler http.Handler, authn auth.Authenticator) {
+func testGatewayIdentity(t *testing.T) auth.Authenticator {
 	t.Helper()
-	server := httptest.NewServer(handler)
-	defer server.Close()
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "Calendar migration test", Version: "1"}, nil).
-		Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/mcp/calendar",
-			HTTPClient: &http.Client{Transport: authn.Identity.Transport("mcp-user", nil)}}, nil)
+	signer, err := auth.NewServiceIdentity("svc-mcp-gateway", strings.Repeat("g", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer session.Close()
-	tools, err := session.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
+	return auth.Authenticator{Identity: signer}
+}
+
+func checkGatewayHTTP(t *testing.T, handler http.Handler, gateway auth.Authenticator) {
+	t.Helper()
+	const prefix = "/internal/calendar"
+	args := `{"title":"Gateway event","start_time":"2026-12-01T09:00:00+07:00",
+        "end_time":"2026-12-01T10:00:00+07:00","timezone":"Asia/Ho_Chi_Minh","frequency":"DAILY","count":2}`
+	created := readResponse[eventResponse](t, call(handler, gateway, "gateway-user", "POST", prefix+"/events/recurring", args), 201)
+	if created.Start != "2026-12-01T09:00:00+07:00" {
+		t.Fatalf("unexpected start: %s", created.Start)
 	}
-	if len(tools.Tools) != 13 {
-		t.Fatalf("got %d MCP tools, want 13", len(tools.Tools))
+	window := prefix + "/events/unified?start_after=2026-12-01T00:00:00Z&end_before=2026-12-03T00:00:00Z"
+	listed := readResponse[eventList[occurrenceView]](t, call(handler, gateway, "gateway-user", "GET", window, ""), 200)
+	if listed.Total != 2 {
+		t.Fatalf("got %d occurrences, want 2", listed.Total)
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "create_recurring_event", Arguments: map[string]any{
-		"title": "MCP event", "start_time": "2026-12-01T09:00:00+07:00", "end_time": "2026-12-01T10:00:00+07:00",
-		"timezone": "Asia/Ho_Chi_Minh", "frequency": "DAILY", "count": 2,
-	}})
-	if err != nil || result.IsError {
-		t.Fatalf("MCP create failed: %v %+v", err, result)
+	legacy := readResponse[eventResponse](t, call(handler, gateway, "legacy", "GET", prefix+"/events/old-event", ""), 200)
+	if legacy.Title != "Migrated event" {
+		t.Fatalf("unexpected legacy event: %s", legacy.Title)
 	}
-	data, err := json.Marshal(result.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
+	assertStatus(t, call(handler, gateway, "bob", "GET", prefix+"/events/"+created.ID, ""), 404)
+	removed := readResponse[eventMutation](t, call(handler, gateway, "gateway-user", "POST", prefix+"/events/"+created.ID+"/remove", "{}"), 200)
+	if removed.EventID != created.ID || removed.CalendarID != created.CalendarID {
+		t.Fatalf("unexpected deletion receipt: %+v", removed)
 	}
-	var created eventResponse
-	if err := json.Unmarshal(data, &created); err != nil || created.Start != "2026-12-01T09:00:00+07:00" {
-		t.Fatalf("unexpected MCP event: %s (%v)", data, err)
-	}
-	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "list_calendars"})
-	if err != nil || result.IsError {
-		t.Fatalf("MCP list failed: %v %+v", err, result)
-	}
-	assertStatus(t, call(handler, authn, "bob", "GET", "/calendar/events/"+created.ID, ""), 404)
 }
