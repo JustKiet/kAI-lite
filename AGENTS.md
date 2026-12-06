@@ -4,6 +4,7 @@
 
 - `kai-desktop/` is the implementation workspace. Put code changes, tests, deployment files, and commits here.
 - `../llm-microservice/` is the reference checkout. Read its docs and implementation to recover platform behavior. Treat it as read-only unless the user explicitly requests changes there. Keep its Git history and local credentials out of this repository.
+- Machine monitoring lives in `~/Coding/observability-platform/`. Read that project's `AGENTS.md` before adding a Prometheus scrape job or Grafana dashboard. Kai services already appear in the machine resource dashboard by Compose project.
 - The ignored `.legacy/` directory is retired. Use the sibling checkout for reference.
 
 ## Finding code
