@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: float = 30.0
     DB_POOL_RECYCLE: int = 1_800
 
-    # --- Blob storage (SeaweedFS / S3) for uploaded originals ---
+    # --- S3-compatible storage for uploaded originals ---
     S3_ENDPOINT: str = "localhost:8333"
     S3_PUBLIC_ENDPOINT: str = "localhost:8333"
     S3_WORKER_ENDPOINT: str = ""

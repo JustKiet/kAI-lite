@@ -1,6 +1,6 @@
 # Conversation Service
 
-`svc-conversation` is the Go port of the Python Conversation Service. It owns private conversations and project folders, ordered messages, run settlement, sandbox bindings, and artifact metadata. PostgreSQL stores the transcript and checkpoint log. SeaweedFS stores artifact bytes through its S3 API. Chat still streams live replies, and the Worker still publishes durable checkpoints.
+`svc-conversation` is the Go port of the Python Conversation Service. It owns private conversations and project folders, ordered messages, run settlement, sandbox bindings, and artifact metadata. PostgreSQL stores the transcript and checkpoint log. Versity S3 Gateway stores artifact bytes. Chat still streams live replies, and the Worker still publishes durable checkpoints.
 
 ## Local setup
 
@@ -12,7 +12,7 @@
    curl -fsS http://127.0.0.1:8001/health
    ```
 
-The overlay provisions the dedicated `conversation` database and role on the existing PostgreSQL instance. It shares SeaweedFS with the Agent overlay and creates the separate `conversation-artifacts` bucket. To run both service overlays in the same Compose project, pass both `-f compose.agent.yaml` and `-f compose.conversation.yaml` with the base file.
+The overlay provisions the dedicated `conversation` database and role on the existing PostgreSQL instance. It shares Versity with the Agent overlay and creates the separate `conversation-artifacts` bucket. To run both service overlays in the same Compose project, pass both `-f compose.agent.yaml` and `-f compose.conversation.yaml` with the base file. See the [SeaweedFS migration instructions](agent.md#replacing-seaweedfs) for existing deployments.
 
 | Setting | Default or purpose |
 | --- | --- |
@@ -63,5 +63,5 @@ go vet ./...
 To run the end-to-end test, supply a disposable PostgreSQL database, RabbitMQ broker, and S3 bucket using `CONVERSATION_TEST_DATABASE_URL`, `CONVERSATION_TEST_AMQP_URL`, `CONVERSATION_TEST_S3_ENDPOINT`, `CONVERSATION_TEST_S3_BUCKET`, `CONVERSATION_TEST_S3_ACCESS_KEY`, and `CONVERSATION_TEST_S3_SECRET_KEY`. Optionally set `CONVERSATION_TEST_S3_PUBLIC_ENDPOINT` to a second reachable hostname to exercise separate signers. The test creates and drops its PostgreSQL schema and uses unique test queues and artifact keys.
 
 ```sh
-go test -count=1 -run TestConversationAgainstPostgresRabbitMQAndSeaweedFS ./services/svc-conversation/internal/app
+go test -count=1 -run TestConversationAgainstPostgresRabbitMQAndS3 ./services/svc-conversation/internal/app
 ```

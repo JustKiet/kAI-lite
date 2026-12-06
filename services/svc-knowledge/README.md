@@ -23,7 +23,7 @@ curl -fsS http://localhost:8004/health
 
 The Knowledge overlay adds a dedicated PostgreSQL 17 instance with pgvector
 and Alembic migrations run before the API starts. Knowledge shares RabbitMQ
-with the runtime and SeaweedFS with Agent and Conversation. The overlay sets
+with the runtime and Versity S3 Gateway with Agent and Conversation. The overlay sets
 `KNOWLEDGE_SERVICE_URL` in Chat, Conversation, the worker, and the MCP gateway.
 Override it for a separate deployment. The gateway hosts the Documents
 connector and calls Knowledge's retrieval API as the acting user.

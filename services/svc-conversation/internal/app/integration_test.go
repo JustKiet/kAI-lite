@@ -132,7 +132,7 @@ func eventually(t *testing.T, check func() bool) {
 	}
 }
 
-func TestConversationAgainstPostgresRabbitMQAndSeaweedFS(t *testing.T) {
+func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 	dsn, endpoint, amqpURL := os.Getenv("CONVERSATION_TEST_DATABASE_URL"), os.Getenv("CONVERSATION_TEST_S3_ENDPOINT"), os.Getenv("CONVERSATION_TEST_AMQP_URL")
 	if dsn == "" || endpoint == "" || amqpURL == "" {
 		t.Skip("set the Conversation integration test database, S3 endpoint and AMQP URL")

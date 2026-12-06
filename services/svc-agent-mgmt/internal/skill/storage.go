@@ -12,6 +12,7 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-agent-mgmt/internal/platform/httpapi"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
@@ -60,10 +61,52 @@ func (s *Storage) Ready(ctx context.Context) error {
 	return err
 }
 
-func objectMissing(err error) bool {
+func s3Status(err error) int {
 	var response *smithyhttp.ResponseError
+	if errors.As(err, &response) {
+		return response.HTTPStatusCode()
+	}
+	return 0
+}
+
+func (s *Storage) EnsureBucket(ctx context.Context) error {
+	if err := s.Ready(ctx); s3Status(err) != http.StatusNotFound {
+		return err
+	}
+	input := &s3.CreateBucketInput{Bucket: s.bucket}
+	if region := s.client.Options().Region; region != "us-east-1" {
+		input.CreateBucketConfiguration = &types.CreateBucketConfiguration{
+			LocationConstraint: types.BucketLocationConstraint(region),
+		}
+	}
+	_, err := s.client.CreateBucket(ctx, input)
+	if s3Status(err) == http.StatusConflict {
+		return s.Ready(ctx)
+	}
+	return err
+}
+
+func (s *Storage) ConfigureBucketCORS(ctx context.Context, origins []string) error {
+	if len(origins) == 0 {
+		return nil
+	}
+	_, err := s.client.PutBucketCors(ctx, &s3.PutBucketCorsInput{
+		Bucket: s.bucket,
+		CORSConfiguration: &types.CORSConfiguration{CORSRules: []types.CORSRule{{
+			AllowedOrigins: origins, AllowedMethods: []string{"GET", "PUT", "HEAD"},
+			AllowedHeaders: []string{"*"}, ExposeHeaders: []string{"ETag"}, MaxAgeSeconds: aws.Int32(3000),
+		}}},
+	})
 	var api smithy.APIError
-	return (errors.As(err, &response) && response.HTTPStatusCode() == http.StatusNotFound) ||
+	if errors.As(err, &api) && api.ErrorCode() == "NotImplemented" {
+		return nil
+	}
+	return err
+}
+
+func objectMissing(err error) bool {
+	var api smithy.APIError
+	return s3Status(err) == http.StatusNotFound ||
 		(errors.As(err, &api) && api.ErrorCode() == "NoSuchKey")
 }
 

@@ -46,7 +46,7 @@ Authelia authenticates the desktop user. Job payloads carry the application user
 - `MCP_GATEWAY_URL` selects the worker's MCP endpoint. Compose sets it to `http://svc-mcp-gateway:8006`. Configure Calendar and Exa in the [gateway runbook](../../docs/mcp-gateway.md).
 - Set `USE_SANDBOX=true` and `DAYTONA_API_KEY` for Daytona. The image includes the sandbox dependencies. Sandboxes are created on demand and reused within a conversation. Conversation uploads are visible under `/workspace/uploads/`, and files written to `/workspace/outputs/` can become artifacts. Use `DAYTONA_SNAPSHOT` or `DAYTONA_IMAGE` to select the sandbox toolchain.
 - `WORKER_CONCURRENCY` sets in-flight turns per process. `WORKER_DRAIN_SECONDS` is the graceful shutdown window. When increasing it, increase `WORKER_STOP_GRACE_PERIOD` to leave time for the worker to close its connections.
-- Both skills and sandbox file operations may depend on signed SeaweedFS URLs. `S3_WORKER_ENDPOINT` must be reachable from the worker. Compose defaults to `http://seaweedfs:8333`.
+- Both skills and sandbox file operations may depend on presigned S3 URLs. `S3_WORKER_ENDPOINT` must be reachable from the worker. Compose defaults to `http://object-storage:8333`.
 
 ## Develop locally
 

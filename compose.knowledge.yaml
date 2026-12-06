@@ -31,8 +31,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-      seaweedfs:
-        condition: service_started
+      object-storage:
+        condition: service_healthy
       svc-identity:
         condition: service_started
       svc-conversation:
@@ -54,9 +54,9 @@ services:
       RUN_INGESTION_CONSUMER_INLINE: ${RUN_INGESTION_CONSUMER_INLINE:-true}
       INGESTION_MAX_FILE_BYTES: ${INGESTION_MAX_FILE_BYTES:-104857600}
       CONVERSATION_UPLOAD_BYTES_LIMIT: ${CONVERSATION_UPLOAD_BYTES_LIMIT:-209715200}
-      S3_ENDPOINT: http://seaweedfs:8333
-      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${SEAWEEDFS_PORT:-8333}}
-      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://seaweedfs:8333}
+      S3_ENDPOINT: http://object-storage:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${S3_PORT:-${SEAWEEDFS_PORT:-8333}}}
+      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://object-storage:8333}
       S3_BUCKET_NAME: ${KNOWLEDGE_S3_BUCKET_NAME:-knowledge}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
