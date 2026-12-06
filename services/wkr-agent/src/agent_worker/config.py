@@ -10,13 +10,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- RabbitMQ (input work queue + checkpoint queue) ---
-    WORKER_AMQP_URL: str = ""
-    QUEUE_HOST: str = "localhost"
-    QUEUE_PORT: int = 5672
-    QUEUE_USER: str = "guest"
-    QUEUE_PASSWORD: str = "guest"
-    QUEUE_VHOST: str = "/"
+    # --- JetStream (input work queue + checkpoint queue) ---
+    NATS_URL: str = "nats://localhost:4222"
+    NATS_USER: str = ""
+    NATS_PASSWORD: str = ""
     LLM_QUEUE: str = "llm_queue"
     CHECKPOINT_QUEUE: str = "checkpoint_queue"
 
@@ -46,12 +43,11 @@ class Settings(BaseSettings):
 
     # --- Concurrency ---
     # Inference is almost entirely I/O-bound (waiting on model tokens), so one
-    # process can host many runs. This bounds BOTH the RabbitMQ prefetch and an
-    # explicit semaphore — raising it multiplies per-process capacity, at the
-    # cost of memory per concurrent run (much higher when USE_SANDBOX is on).
+    # process can host many runs. This also sets the JetStream consumer's
+    # global in-flight limit in the bundled Compose deployment.
     WORKER_CONCURRENCY: int = 8
     # On shutdown, how long to let in-flight runs finish before cancelling them.
-    # Cancelled runs are left unacked, so RabbitMQ redelivers them.
+    # A cancelled run records its terminal checkpoint before acknowledgment.
     WORKER_DRAIN_SECONDS: float = 30.0
 
     # --- History replay bounds ---
@@ -149,7 +145,7 @@ class Settings(BaseSettings):
 
     # --- Dev toggles ---
     # Use a canned streaming agent instead of DeepAgents/LiteLLM so the full
-    # RabbitMQ -> Redis -> client path can be exercised without a live LLM.
+    # JetStream -> Redis -> client path can be exercised without a live LLM.
     USE_MOCK_AGENT: bool = False
 
 

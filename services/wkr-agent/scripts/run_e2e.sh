@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run against a disposable broker/vhost and Redis using the worker's settings.
+# Run against a disposable NATS account with provisioned JetStream queues and Redis using the worker's settings.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

@@ -14,12 +14,13 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/libs/platform-queue"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/app"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/backend"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/runstore"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/transport"
 	"github.com/gin-gonic/gin"
-	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -44,13 +45,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	broker := &transport.Broker{
-		URL: amqpURL(), Logger: logger,
 		WorkerQueue: env("LLM_QUEUE", "llm_queue"), CheckpointQueue: env("CHECKPOINT_QUEUE", "checkpoint_queue"),
 	}
-	if _, err := amqp.ParseURI(broker.URL); err != nil || broker.WorkerQueue == broker.CheckpointQueue {
-		return errors.New("Chat requires a valid AMQP URL and distinct Worker and checkpoint queues")
+	if err := platformqueue.ValidateNames(broker.WorkerQueue, broker.CheckpointQueue); err != nil {
+		return err
 	}
-	defer broker.Close()
+	client, err := platformqueue.OpenFromEnv("chat", nats.RetryOnFailedConnect(true))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	broker.Client = client
 	service.Prepare = broker.Prepare
 
 	streams, err := configureRedis()

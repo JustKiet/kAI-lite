@@ -14,10 +14,9 @@ import asyncio
 import json
 import logging
 
-from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
+from kai_queue import Broker, Delivery
 
 from agent_worker.ports.sandbox import SandboxProvider
-from agent_worker.utils.queue import ensure_topology, get_queue
 
 logger = logging.getLogger(__name__)
 
@@ -27,23 +26,17 @@ class SandboxCleanupConsumer:
         self._provider = provider
         self._queue_name = queue_name
 
-    async def run(self, connection: AbstractRobustConnection) -> None:
-        await ensure_topology(connection, self._queue_name)
-        channel = await connection.channel()
-        await channel.set_qos(prefetch_count=4)
-        queue = await get_queue(channel, self._queue_name)
-        async with queue.iterator() as iterator:
-            async for message in iterator:
-                await self.handle(message)
+    async def run(self, broker: Broker, tasks: set[asyncio.Task[None]]) -> None:
+        await broker.consume(self._queue_name, 1, self.handle, tasks)
 
-    async def handle(self, message: AbstractIncomingMessage) -> None:
+    async def handle(self, message: Delivery) -> None:
         try:
             body = json.loads(message.body)
             sandbox_id = str(body["sandbox_id"])
             conversation_id = str(body["conversation_id"])
         except (ValueError, KeyError, TypeError):
             logger.warning("Dropping malformed sandbox-cleanup message")
-            await message.nack(requeue=False)
+            await message.reject("unreadable_sandbox_cleanup")
             return
         try:
             await self._provider.kill_sandbox(sandbox_id, conversation_id=conversation_id)
@@ -51,6 +44,6 @@ class SandboxCleanupConsumer:
             raise
         except Exception:  # noqa: BLE001
             logger.exception("Sandbox cleanup failed for %s", sandbox_id)
-            await message.nack(requeue=False)
+            await message.reject("sandbox_cleanup_failed")
             return
         await message.ack()

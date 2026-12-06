@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from knowledge_service.adapters.rabbitmq_ingestion import IngestionConsumer
+from knowledge_service.adapters.jetstream_ingestion import IngestionConsumer
 from knowledge_service.types import JobStatus
 
 DOC = b"# Quarterly plan\n\nRevenue targets for the northern region.\n\n## Hiring\n\nTwo engineers in Hanoi."
@@ -148,14 +148,17 @@ async def test_abandoned_uploads_are_swept(client, as_user, fakes, monkeypatch):
 
 class Message:
     def __init__(self, body: bytes, redelivered=False):
-        self.body, self.redelivered = body, redelivered
+        self.body, self.attempt = body, 2 if redelivered else 1
         self.outcome = None
 
     async def ack(self):
         self.outcome = "ack"
 
-    async def nack(self, requeue=True):
-        self.outcome = "requeue" if requeue else "dead-letter"
+    async def retry(self):
+        self.outcome = "requeue"
+
+    async def reject(self, reason):
+        self.outcome = "dead-letter"
 
 
 @pytest.mark.parametrize(

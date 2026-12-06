@@ -15,22 +15,16 @@ services:
       timeout: 3s
       retries: 20
 
-  rabbitmq:
-    healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
   svc-knowledge:
     build:
-      context: ./services/svc-knowledge
+      context: .
+      dockerfile: services/svc-knowledge/Dockerfile
     restart: unless-stopped
     depends_on:
       knowledge-postgres:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
+      nats-init:
+        condition: service_completed_successfully
       object-storage:
         condition: service_healthy
       svc-identity:
@@ -46,9 +40,9 @@ services:
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
       IDENTITY_SERVICE_URL: http://svc-identity:8003
       CONVERSATION_SERVICE_URL: http://svc-conversation:8001
-      QUEUE_HOST: rabbitmq
-      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
-      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      NATS_URL: nats://nats:4222
+      NATS_USER: kai-knowledge
+      NATS_PASSWORD: ${NATS_KNOWLEDGE_PASSWORD:?Set NATS_KNOWLEDGE_PASSWORD}
       INGESTION_QUEUE: ${INGESTION_QUEUE:-ingestion_queue}
       INGESTION_PREFETCH: ${INGESTION_PREFETCH:-2}
       RUN_INGESTION_CONSUMER_INLINE: ${RUN_INGESTION_CONSUMER_INLINE:-true}

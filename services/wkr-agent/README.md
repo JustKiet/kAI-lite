@@ -15,7 +15,7 @@
      -f compose.chat.yaml -f compose.worker.yaml logs -f wkr-agent
    ```
 
-The worker logs `Waiting for messages` after declaring its RabbitMQ queues. Sign in through Authelia and sync the user with `POST /me/sync`. Submit a chat turn from the client or send an access token to Chat. With Echo enabled, expect streamed text containing `Echo: Hello from kAI`, a `COMPLETED` event, and `[DONE]`. Use the conversation ID from the first `START` event to check that both messages appear in Conversation's rich history.
+The worker logs `Waiting for messages` after binding its durable JetStream consumer. Sign in through Authelia and sync the user with `POST /me/sync`. Submit a chat turn from the client or send an access token to Chat. With Echo enabled, expect streamed text containing `Echo: Hello from kAI`, a `COMPLETED` event, and `[DONE]`. Use the conversation ID from the first `START` event to check that both messages appear in Conversation's rich history.
 
 ```sh
 curl -fsSN http://127.0.0.1:8000/chat/query \
@@ -31,18 +31,18 @@ curl -fsS "http://127.0.0.1:8001/conversations/$CONVERSATION_ID/messages/rich" \
 
 | Integration | Worker behavior |
 | --- | --- |
-| RabbitMQ | Consumes `LLM_QUEUE` and publishes tool, artifact, and terminal checkpoints to `CHECKPOINT_QUEUE`. Conversation materializes checkpoints in PostgreSQL. With Daytona enabled, the worker consumes `SANDBOX_CLEANUP_QUEUE` for deleted conversations. |
+| NATS JetStream | Consumes `LLM_QUEUE` and publishes tool, artifact, and terminal checkpoints to `CHECKPOINT_QUEUE`. Conversation materializes checkpoints in PostgreSQL. With Daytona enabled, the worker consumes `SANDBOX_CLEANUP_QUEUE` for deleted conversations. |
 | Redis | Appends run events to `EVENT_CHANNEL_PREFIX` plus the run ID. Chat reads these streams as SSE and publishes Stop requests on `CANCEL_CHANNEL`. |
 | Conversation | Waits for earlier turns to settle before replaying history. It also reads and updates conversation sandbox bindings and uploads artifact bytes when Daytona is enabled. |
 | Agent management | Loads the selected agent, skills, model catalog, and MCP toolset. Built-in connector calls carry platform identity. Third-party connectors use the caller's configured credential where required. |
 | Identity | Fetches consent-filtered user context. Timezone and location are available only when the user has granted the respective consent. |
 | Knowledge | The [Knowledge overlay](../svc-knowledge/README.md) sets `KNOWLEDGE_SERVICE_URL` to enable document mentions and conversation upload context. For a separate deployment, set it to the trusted Knowledge API. |
 
-Authelia authenticates the desktop user. Job payloads carry the application user ID from `svc-identity`. Each trusted backend request is signed with the shared `INTERNAL_SIGNING_KEY` and carries a five-minute `X-Platform-Identity` with `svc=wkr-agent` and the kAI user ID in `sub`. The worker-local signer implements the wire format in [the Go platform auth package](../../libs/platform-auth/service.go). The RabbitMQ broker and queues belong on the trusted backend network because the worker acts for the user named in each message.
+Authelia authenticates the desktop user. Job payloads carry the application user ID from `svc-identity`. Each trusted backend request is signed with the shared `INTERNAL_SIGNING_KEY` and carries a five-minute `X-Platform-Identity` with `svc=wkr-agent` and the kAI user ID in `sub`. The worker-local signer implements the wire format in [the Go platform auth package](../../libs/platform-auth/service.go). The JetStream broker and queues belong on the trusted backend network because the worker acts for the user named in each message.
 
 ### Optional integrations and controls
 
-- When using an external broker, point Chat, Conversation, and the worker at the same broker and virtual host. Compose passes `WORKER_AMQP_URL`, then `CHAT_AMQP_URL`, then `CONVERSATION_AMQP_URL` in order of precedence. With all three empty, it uses the overlay's RabbitMQ credentials. Keep the queue names, Redis database, stream prefix, and cancellation channel aligned across services.
+- Use the same JetStream account and queue names across the participating services. Keep the Redis database, stream prefix, and cancellation channel aligned across Chat and the Worker. See the [broker runbook](../../docs/broker.md) for host and external deployments.
 - `MCP_GATEWAY_URL` selects the worker's MCP endpoint. Compose sets it to `http://svc-mcp-gateway:8006`. Configure Calendar and Exa in the [gateway runbook](../../docs/mcp-gateway.md).
 - Set `USE_SANDBOX=true` and `DAYTONA_API_KEY` for Daytona. The image includes the sandbox dependencies. Sandboxes are created on demand and reused within a conversation. Conversation uploads are visible under `/workspace/uploads/`, and files written to `/workspace/outputs/` can become artifacts. Use `DAYTONA_SNAPSHOT` or `DAYTONA_IMAGE` to select the sandbox toolchain.
 - `WORKER_CONCURRENCY` sets in-flight turns per process. `WORKER_DRAIN_SECONDS` is the graceful shutdown window. When increasing it, increase `WORKER_STOP_GRACE_PERIOD` to leave time for the worker to close its connections.
@@ -50,7 +50,7 @@ Authelia authenticates the desktop user. Job payloads carry the application user
 
 ## Develop locally
 
-Run `make test-worker` from the root. The worker uses uv and Python 3.14.10. For a host-run worker, copy [the worker environment example](.env.example) to `services/wkr-agent/.env`. Set reachable Redis, RabbitMQ, and API addresses, use the same signing key as the Go services, and set `S3_WORKER_ENDPOINT` on the Go services to a host-reachable S3 address. The default Compose broker and Redis stay on the backend network.
+Run `make test-worker` from the root. The worker uses uv and Python 3.14.10. For a host-run worker, copy [the worker environment example](.env.example) to `services/wkr-agent/.env`. Set reachable Redis, NATS, and API addresses, use the same signing key as the Go services, and set `S3_WORKER_ENDPOINT` on the Go services to a host-reachable S3 address. The default Compose broker and Redis stay on the backend network.
 
 ```sh
 make wkr-agent
@@ -58,4 +58,4 @@ make wkr-agent
 uv --directory services/wkr-agent run --locked --extra sandbox python -m agent_worker.main
 ```
 
-From the worker directory, `scripts/run_e2e.sh` runs an Echo turn directly against a disposable RabbitMQ virtual host and Redis database. Its synthetic conversation IDs are intended for testing the worker transport in isolation. Run `uv run --locked python scripts/smoke_llm.py` to test the configured model proxy directly.
+From the worker directory, `scripts/run_e2e.sh` runs an Echo turn directly against a disposable NATS account with provisioned JetStream queues and a Redis database. On an authenticated broker set `NATS_PUBLISH_USER` and `NATS_PUBLISH_PASSWORD` to the Chat account for the test publisher. Its synthetic conversation IDs are intended for testing the worker transport in isolation. Run `uv run --locked python scripts/smoke_llm.py` to test the configured model proxy directly.

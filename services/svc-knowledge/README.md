@@ -22,7 +22,7 @@ curl -fsS http://localhost:8004/health
 ```
 
 The Knowledge overlay adds a dedicated PostgreSQL 17 instance with pgvector
-and Alembic migrations run before the API starts. Knowledge shares RabbitMQ
+and Alembic migrations run before the API starts. Knowledge shares the JetStream broker
 with the runtime and Versity S3 Gateway with Agent and Conversation. The overlay sets
 `KNOWLEDGE_SERVICE_URL` in Chat, Conversation, the worker, and the MCP gateway.
 Override it for a separate deployment. The gateway hosts the Documents
@@ -33,7 +33,7 @@ connector and calls Knowledge's retrieval API as the acting user.
 | `KNOWLEDGE_PORT` | Local HTTP port, default `8004`. |
 | `KNOWLEDGE_S3_BUCKET_NAME` | Bucket for originals, default `knowledge`. Knowledge creates it at startup. |
 | `S3_PUBLIC_ENDPOINT`, `S3_WORKER_ENDPOINT` | Endpoints reachable from the desktop and service network respectively. SigV4 signs the hostname the caller uses. |
-| `INGESTION_QUEUE`, `INGESTION_PREFETCH` | RabbitMQ queue (default `ingestion_queue`) and ingestion concurrency (default 2). |
+| `INGESTION_QUEUE`, `INGESTION_PREFETCH` | JetStream work queue (default `ingestion_queue`) and ingestion concurrency (default 2). |
 | `INGESTION_MAX_FILE_BYTES`, `CONVERSATION_UPLOAD_BYTES_LIMIT` | Default limits are 100 MiB per upload and 200 MiB per conversation. Confirm checks the stored bytes. |
 | `EMBEDDING_MODEL`, `EMBEDDING_INPUT_TYPE` | Default `voyage-3-large` is a 1024-d route. Voyage and Cohere get separate `document` and `query` input types by default. |
 | `SUMMARY_ENABLED`, `SUMMARY_MODEL` | Summarization is on by default using `gpt-4o-mini`. Summary failures leave the document searchable. |
@@ -42,7 +42,7 @@ connector and calls Knowledge's retrieval API as the acting user.
 The API runs the ingestion consumer inline by default. For a separate
 consumer, set `RUN_INGESTION_CONSUMER_INLINE=false` and run the same image
 with `python -m knowledge_service.ingestion` using the API's database,
-storage, model, and broker configuration.
+storage, model, and broker configuration. See the [broker runbook](../../docs/broker.md) for provisioning.
 
 ## Auth and visibility
 

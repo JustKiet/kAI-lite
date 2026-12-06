@@ -21,13 +21,13 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/libs/platform-queue"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/app"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/artifact"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/data"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/queue"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
-	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 const (
@@ -55,7 +55,7 @@ func resolve(id string) (auth.PrincipalRecord, error) {
 	return auth.PrincipalRecord{UserID: id}, nil
 }
 
-func openTestStore(t *testing.T, dsn string) *data.Store {
+func openTestStore(t *testing.T, dsn string) (*data.Store, string) {
 	t.Helper()
 	admin, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -83,7 +83,7 @@ func openTestStore(t *testing.T, dsn string) *data.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return store, address.String()
 }
 
 func makeCredentials(t *testing.T) (auth.Authenticator, string) {
@@ -132,13 +132,13 @@ func eventually(t *testing.T, check func() bool) {
 	}
 }
 
-func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
-	dsn, endpoint, amqpURL := os.Getenv("CONVERSATION_TEST_DATABASE_URL"), os.Getenv("CONVERSATION_TEST_S3_ENDPOINT"), os.Getenv("CONVERSATION_TEST_AMQP_URL")
-	if dsn == "" || endpoint == "" || amqpURL == "" {
-		t.Skip("set the Conversation integration test database, S3 endpoint and AMQP URL")
+func TestConversationAgainstPostgresJetStreamAndS3(t *testing.T) {
+	dsn, endpoint, natsURL := os.Getenv("CONVERSATION_TEST_DATABASE_URL"), os.Getenv("CONVERSATION_TEST_S3_ENDPOINT"), os.Getenv("CONVERSATION_TEST_NATS_URL")
+	if dsn == "" || endpoint == "" || natsURL == "" {
+		t.Skip("set the Conversation integration test database, S3 endpoint and NATS URL")
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := openTestStore(t, dsn)
+	store, scopedDSN := openTestStore(t, dsn)
 	credentials, bearer := makeCredentials(t)
 	public := os.Getenv("CONVERSATION_TEST_S3_PUBLIC_ENDPOINT")
 	if public == "" {
@@ -155,24 +155,30 @@ func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 	if err := storage.EnsureBucket(t.Context(), []string{"http://localhost:1420"}, logger); err != nil {
 		t.Fatal(err)
 	}
-	conn, err := amqp.Dial(amqpURL)
+	brokerClient, err := platformqueue.Open(natsURL, "", "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = conn.Close() })
-	ch, err := conn.Channel()
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(brokerClient.Close)
+	js := brokerClient.JS
 	suffix := uuid.NewString()
-	broker := &queue.Broker{URL: amqpURL, CheckpointQueue: "checkpoint_test_" + suffix,
-		SandboxQueue: "sandbox_test_" + suffix, Prefetch: 16, Logger: logger}
+	broker := &queue.Broker{Client: brokerClient, CheckpointQueue: "checkpoint_test_" + suffix,
+		SandboxQueue: "sandbox_test_" + suffix, DeadStream: "dead_test_" + suffix, Logger: logger}
 	t.Cleanup(func() {
-		for _, name := range []string{broker.CheckpointQueue, broker.SandboxQueue} {
-			_, _ = ch.QueueDelete(name, false, false, false)
-			_, _ = ch.QueueDelete(name+".dead", false, false, false)
+		for _, name := range []string{broker.CheckpointQueue, broker.SandboxQueue, broker.DeadStream} {
+			_ = js.DeleteStream(context.Background(), name)
 		}
 	})
+	topology := platformqueue.Topology{
+		Queues: []platformqueue.WorkQueue{
+			{Name: broker.CheckpointQueue, MaxAckPending: 1}, {Name: broker.SandboxQueue, MaxAckPending: 1},
+		},
+		DeadStream: broker.DeadStream, DeadBytes: 1 << 20, QueueBytes: 1 << 20, Replicas: 1,
+		DeadSubjects: []string{platformqueue.DeadSubject(broker.CheckpointQueue)},
+	}
+	if err := platformqueue.Provision(t.Context(), js, topology); err != nil {
+		t.Fatal(err)
+	}
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -180,15 +186,6 @@ func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 		broker.Run(ctx, store)
 	}()
 	t.Cleanup(func() { stop(); <-done })
-	eventually(t, func() bool {
-		probe, err := conn.Channel()
-		if err != nil {
-			return false
-		}
-		defer probe.Close()
-		q, err := probe.QueueInspect(broker.CheckpointQueue)
-		return err == nil && q.Consumers == 1
-	})
 	cleaned := make(chan string, 2)
 	knowledge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := credentials.Service(r)
@@ -337,17 +334,41 @@ func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 		t.Helper()
 		body := fmt.Sprintf(`{"run_id":%q,"conversation_id":%q,"user_id":%q,"seq":%d,"event":%s}`,
 			runID, thread.ID, owner, seq, event)
-		if err := ch.PublishWithContext(t.Context(), "", broker.CheckpointQueue, false, false, amqp.Publishing{
-			ContentType: "application/json", DeliveryMode: amqp.Persistent, Body: []byte(body),
-		}); err != nil {
+		// Use unique publish IDs here so duplicate application checkpoints also
+		// exercise PostgreSQL's idempotence after the broker deduplication window.
+		if err := brokerClient.Publish(t.Context(), broker.CheckpointQueue, uuid.NewString(), []byte(body)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	blocker, err := sql.Open("postgres", scopedDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	tx, err := blocker.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE checkpoints IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
 	}
 	publish("run-1", 0, `{"type":"TOOL_CALL","tool_calls":[{"id":"done","name":"search","arguments":{}},{"id":"pending","name":"search","arguments":{}}]}`)
 	publish("run-1", 1, `{"type":"TOOL_RESULT","tool_call_id":"done","content":"tool result"}`)
 	terminal := fmt.Sprintf(`{"type":"COMPLETED","content":"partial","stop_reason":"cancelled","content_blocks":[{"kind":"image","id":"display","blobId":%q}],"artifacts":[{"blob_id":%q,"name":"result.png","mime":"image/png","size":11,"kind":"image","url":"https://expired.example"}]}`, reservation.BlobID, reservation.BlobID)
 	publish("run-1", 2, terminal)
 	publish("run-1", 2, terminal)
+	consumer, err := js.Consumer(ctx, broker.CheckpointQueue, platformqueue.ConsumerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool {
+		info, err := consumer.Info(ctx)
+		return err == nil && info.NumAckPending == 1 && info.NumPending == 3
+	})
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, func() bool {
 		call("GET", path+"/turns/settled?before_turn_seq=2", owner, "", 200, &settled)
 		return settled.Settled
@@ -387,9 +408,13 @@ func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 		call("GET", path+"/turns/settled?before_turn_seq=4", owner, "", 200, &settled)
 		return settled.Settled
 	})
+	dead, err := js.Stream(ctx, broker.DeadStream)
+	if err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, func() bool {
-		_, ok, err := ch.Get(broker.CheckpointQueue+".dead", true)
-		return err == nil && ok
+		message, err := dead.GetLastMsgForSubject(ctx, platformqueue.DeadSubject(broker.CheckpointQueue))
+		return err == nil && message.Header.Get("Kai-Failure-Reason") != ""
 	})
 	call("GET", path+"/messages/rich", owner, "", 200, &rich)
 	if len(rich) != 5 || rich[4]["content"] != "keep" {
@@ -405,14 +430,18 @@ func TestConversationAgainstPostgresRabbitMQAndS3(t *testing.T) {
 	if len(cleaned) != 2 || <-cleaned != "PROJECT:"+project.ID || <-cleaned != "CONVERSATION:"+thread.ID {
 		t.Fatal("expected signed Knowledge cleanup requests for both scopes")
 	}
-	delivery, ok, err := ch.Get(broker.SandboxQueue, true)
-	if err != nil || !ok {
+	cleanupStream, err := js.Stream(ctx, broker.SandboxQueue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery, err := cleanupStream.GetLastMsgForSubject(ctx, platformqueue.Subject(broker.SandboxQueue))
+	if err != nil {
 		t.Fatalf("sandbox cleanup was not published: %v", err)
 	}
 	var sandbox map[string]string
-	if err := json.Unmarshal(delivery.Body, &sandbox); err != nil || sandbox["conversation_id"] != thread.ID ||
+	if err := json.Unmarshal(delivery.Data, &sandbox); err != nil || sandbox["conversation_id"] != thread.ID ||
 		sandbox["sandbox_id"] != "sandbox-1" || sandbox["user_id"] != owner {
-		t.Fatalf("unexpected sandbox cleanup: %s", delivery.Body)
+		t.Fatalf("unexpected sandbox cleanup: %s", delivery.Data)
 	}
 	verifyConcurrentTurns(t, store)
 }

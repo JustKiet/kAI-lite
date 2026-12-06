@@ -33,8 +33,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-      rabbitmq:
-        condition: service_started
+      nats-init:
+        condition: service_completed_successfully
       svc-identity:
         condition: service_started
       svc-agent-mgmt:
@@ -54,10 +54,9 @@ services:
       CONVERSATION_SERVICE_URL: http://svc-conversation:8001
       KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
       CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
-      CHAT_AMQP_URL: ${CHAT_AMQP_URL:-${CONVERSATION_AMQP_URL:-}}
-      QUEUE_HOST: rabbitmq
-      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
-      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      NATS_URL: nats://nats:4222
+      NATS_USER: kai-chat
+      NATS_PASSWORD: ${NATS_CHAT_PASSWORD:?Set NATS_CHAT_PASSWORD}
       LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
       CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}

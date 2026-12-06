@@ -16,14 +16,63 @@ services:
       file: infra/storage/compose.yaml
       service: object-storage
 
-  rabbitmq:
-    image: rabbitmq:3-management
+  nats:
+    image: nats:2.15.3-alpine
+    command: ["-c", "/etc/nats/kai.conf"]
     restart: unless-stopped
     environment:
-      RABBITMQ_DEFAULT_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
-      RABBITMQ_DEFAULT_PASS: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      NATS_INIT_PASSWORD: ${NATS_INIT_PASSWORD:?Set NATS_INIT_PASSWORD}
+      NATS_CHAT_PASSWORD: ${NATS_CHAT_PASSWORD:?Set NATS_CHAT_PASSWORD}
+      NATS_CONVERSATION_PASSWORD: ${NATS_CONVERSATION_PASSWORD:?Set NATS_CONVERSATION_PASSWORD}
+      NATS_WORKER_PASSWORD: ${NATS_WORKER_PASSWORD:?Set NATS_WORKER_PASSWORD}
+      NATS_KNOWLEDGE_PASSWORD: ${NATS_KNOWLEDGE_PASSWORD:?Set NATS_KNOWLEDGE_PASSWORD}
+      NATS_MAX_PAYLOAD: ${NATS_MAX_PAYLOAD:-8388608}
+      NATS_MAX_FILE_STORE: ${NATS_MAX_FILE_STORE:-536870912}
+      KAI_LLM_SUBJECT: kai.work.${LLM_QUEUE:-llm_queue}
+      KAI_CHECKPOINT_SUBJECT: kai.work.${CHECKPOINT_QUEUE:-checkpoint_queue}
+      KAI_INGESTION_SUBJECT: kai.work.${INGESTION_QUEUE:-ingestion_queue}
+      KAI_SANDBOX_SUBJECT: kai.work.${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
+      KAI_LLM_DEAD: kai.dead.${LLM_QUEUE:-llm_queue}
+      KAI_CHECKPOINT_DEAD: kai.dead.${CHECKPOINT_QUEUE:-checkpoint_queue}
+      KAI_INGESTION_DEAD: kai.dead.${INGESTION_QUEUE:-ingestion_queue}
+      KAI_SANDBOX_DEAD: kai.dead.${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
+      KAI_LLM_INFO: '"$$JS.API.CONSUMER.INFO.${LLM_QUEUE:-llm_queue}.work"'
+      KAI_LLM_NEXT: '"$$JS.API.CONSUMER.MSG.NEXT.${LLM_QUEUE:-llm_queue}.work"'
+      KAI_CHECKPOINT_INFO: '"$$JS.API.CONSUMER.INFO.${CHECKPOINT_QUEUE:-checkpoint_queue}.work"'
+      KAI_CHECKPOINT_NEXT: '"$$JS.API.CONSUMER.MSG.NEXT.${CHECKPOINT_QUEUE:-checkpoint_queue}.work"'
+      KAI_INGESTION_INFO: '"$$JS.API.CONSUMER.INFO.${INGESTION_QUEUE:-ingestion_queue}.work"'
+      KAI_INGESTION_NEXT: '"$$JS.API.CONSUMER.MSG.NEXT.${INGESTION_QUEUE:-ingestion_queue}.work"'
+      KAI_SANDBOX_INFO: '"$$JS.API.CONSUMER.INFO.${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}.work"'
+      KAI_SANDBOX_NEXT: '"$$JS.API.CONSUMER.MSG.NEXT.${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}.work"'
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
     volumes:
-      - conversation-rabbitmq-data:/var/lib/rabbitmq
+      - ./infra/nats/nats.conf:/etc/nats/kai.conf:ro
+      - nats-data:/data
+
+  nats-init:
+    build:
+      context: .
+      dockerfile: infra/nats/init/Dockerfile
+    depends_on:
+      nats:
+        condition: service_healthy
+    environment:
+      NATS_URL: nats://nats:4222
+      NATS_USER: kai-init
+      NATS_PASSWORD: ${NATS_INIT_PASSWORD:?Set NATS_INIT_PASSWORD}
+      NATS_QUEUE_MAX_BYTES: ${NATS_QUEUE_MAX_BYTES:-67108864}
+      NATS_DEAD_MAX_BYTES: ${NATS_DEAD_MAX_BYTES:-67108864}
+      LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
+      CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
+      INGESTION_QUEUE: ${INGESTION_QUEUE:-ingestion_queue}
+      SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
+      INGESTION_PREFETCH: ${INGESTION_PREFETCH:-2}
 
   svc-conversation:
     build:
@@ -37,8 +86,8 @@ services:
         condition: service_started
       object-storage:
         condition: service_healthy
-      rabbitmq:
-        condition: service_started
+      nats-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgres://conversation:${CONVERSATION_DB_PASSWORD:?Set CONVERSATION_DB_PASSWORD}@postgres:5432/conversation?sslmode=disable
       OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
@@ -49,12 +98,10 @@ services:
       IDENTITY_SERVICE_URL: http://svc-identity:8003
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
       CONVERSATION_MODE: ${CONVERSATION_MODE:-all}
-      CONVERSATION_AMQP_URL: ${CONVERSATION_AMQP_URL:-}
-      QUEUE_HOST: rabbitmq
-      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
-      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      NATS_URL: nats://nats:4222
+      NATS_USER: kai-conversation
+      NATS_PASSWORD: ${NATS_CONVERSATION_PASSWORD:?Set NATS_CONVERSATION_PASSWORD}
       CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
-      CHECKPOINT_PREFETCH: ${CHECKPOINT_PREFETCH:-16}
       SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
       HISTORY_MAX_LIMIT: ${HISTORY_MAX_LIMIT:-500}
       ACTIVE_RUN_WINDOW_SECONDS: ${ACTIVE_RUN_WINDOW_SECONDS:-2400}
@@ -80,4 +127,4 @@ services:
 
 volumes:
   object-storage-data:
-  conversation-rabbitmq-data:
+  nats-data:

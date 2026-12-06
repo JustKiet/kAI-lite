@@ -43,10 +43,9 @@ class Settings(BaseSettings):
     PRESIGNED_URL_TTL_SECONDS: int = 900
 
     # --- Ingestion ---
-    QUEUE_HOST: str = "localhost"
-    QUEUE_PORT: int = 5672
-    QUEUE_USER: str = "guest"
-    QUEUE_PASSWORD: str = "guest"
+    NATS_URL: str = "nats://localhost:4222"
+    NATS_USER: str = ""
+    NATS_PASSWORD: str = ""
     INGESTION_QUEUE: str = "ingestion_queue"
     INGESTION_PREFETCH: int = 2
     # Dev convenience: run the ingestion consumer inside the API process. Set

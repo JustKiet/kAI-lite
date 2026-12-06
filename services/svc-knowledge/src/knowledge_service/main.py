@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI):
             except asyncio.CancelledError:
                 pass
             await container.ingestion_consumer().close()
-        await container.ingestion_queue().close()
+        await container.broker().close()
         await container.scope_access().aclose()
         await app.state.authenticator.aclose()
 

@@ -1,78 +1,169 @@
-// Package platformqueue defines the shared Worker queue topology.
 package platformqueue
 
 import (
 	"context"
 	"errors"
-	"log/slog"
-	"net"
+	"fmt"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
 	"time"
 
-	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
-const deadLetterExchange = "llm_dlx"
+const (
+	ConsumerName = "work"
+	DeadStream   = "kai_dead"
+	AckWait      = 60 * time.Second
+	AckInterval  = 15 * time.Second
+)
 
-func Dial(ctx context.Context, url string) (*amqp.Connection, error) {
-	return amqp.DialConfig(url, amqp.Config{Dial: func(network, address string) (net.Conn, error) {
-		dialer := net.Dialer{Timeout: 5 * time.Second}
-		conn, err := dialer.DialContext(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		deadline := time.Now().Add(5 * time.Second)
-		if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
-			deadline = ctxDeadline
-		}
-		if err := conn.SetDeadline(deadline); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		return conn, nil
-	}})
+var queueName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+type Client struct {
+	conn *nats.Conn
+	JS   jetstream.JetStream
 }
 
-func Declare(conn *amqp.Connection, queue string, logger *slog.Logger) (*amqp.Channel, error) {
-	ch, err := conn.Channel()
-	if err != nil {
-		return nil, err
-	}
-	if err := declareTopology(ch, queue); err == nil {
-		return ch, nil
-	} else {
-		_ = ch.Close()
-		var failure *amqp.Error
-		if !errors.As(err, &failure) || failure.Code != amqp.PreconditionFailed {
-			return nil, err
-		}
-	}
-	// Existing Python deployments can carry a queue declared before the DLX
-	// was introduced. The queue is usable with its existing arguments.
-	logger.Warn("using existing RabbitMQ queue with different declaration", "queue", queue)
-	ch, err = conn.Channel()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := ch.QueueInspect(queue); err != nil {
-		_ = ch.Close()
-		return nil, err
-	}
-	return ch, nil
+func OpenFromEnv(role string, options ...nats.Option) (*Client, error) {
+	return Open(os.Getenv("NATS_URL"), os.Getenv("NATS_USER"), os.Getenv("NATS_PASSWORD"), role, options...)
 }
 
-func declareTopology(ch *amqp.Channel, queue string) error {
-	dead := queue + ".dead"
-	if err := ch.ExchangeDeclare(deadLetterExchange, "direct", true, false, false, false, nil); err != nil {
+func Open(address, user, password, role string, options ...nats.Option) (*Client, error) {
+	if address == "" {
+		address = "nats://localhost:4222"
+	}
+	for endpoint := range strings.SplitSeq(address, ",") {
+		parsed, err := url.Parse(strings.TrimSpace(endpoint))
+		if err != nil || (parsed.Scheme != "nats" && parsed.Scheme != "tls") || parsed.Hostname() == "" {
+			return nil, errors.New("NATS_URL must contain NATS or TLS server URLs")
+		}
+	}
+	opts := []nats.Option{
+		nats.Name("kai-" + role), nats.CustomInboxPrefix("_INBOX.kai." + role),
+		nats.Timeout(3 * time.Second), nats.ReconnectWait(time.Second),
+		nats.MaxReconnects(-1), nats.ReconnectBufSize(-1),
+	}
+	if user != "" {
+		opts = append(opts, nats.UserInfo(user, password))
+	}
+	conn, err := nats.Connect(address, append(opts, options...)...)
+	if err != nil {
+		return nil, fmt.Errorf("connect to NATS: %w", err)
+	}
+	js, err := jetstream.New(conn)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &Client{conn: conn, JS: js}, nil
+}
+
+func (c *Client) Close() {
+	c.conn.Close()
+}
+
+func Subject(queue string) string {
+	return "kai.work." + queue
+}
+
+func DeadSubject(queue string) string {
+	return "kai.dead." + queue
+}
+
+func ValidateNames(names ...string) error {
+	used := make(map[string]bool)
+	for _, name := range names {
+		if !queueName.MatchString(name) || used[name] {
+			return fmt.Errorf("JetStream queue and stream names must be distinct and use letters, digits, underscores or hyphens: %q", name)
+		}
+		used[name] = true
+	}
+	return nil
+}
+
+func (c *Client) VerifyQueue(ctx context.Context, queue string) error {
+	stream, err := c.JS.Stream(ctx, queue)
+	if err != nil {
 		return err
 	}
-	if _, err := ch.QueueDeclare(dead, true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); err != nil {
+	config := stream.CachedInfo().Config
+	if config.Storage != jetstream.FileStorage || config.Retention != jetstream.WorkQueuePolicy ||
+		config.Discard != jetstream.DiscardNew || len(config.Subjects) != 1 || config.Subjects[0] != Subject(queue) {
+		return fmt.Errorf("JetStream stream %q must be a file-backed work queue for %s with DiscardNew", queue, Subject(queue))
+	}
+	return nil
+}
+
+func (c *Client) Publish(ctx context.Context, queue, id string, body []byte) error {
+	return c.publish(ctx, queue, Subject(queue), id, body, nil)
+}
+
+func (c *Client) DeadLetter(ctx context.Context, stream, queue string, delivery jetstream.Msg, reason string) error {
+	meta, err := delivery.Metadata()
+	if err != nil {
 		return err
 	}
-	if err := ch.QueueBind(dead, dead, deadLetterExchange, false, nil); err != nil {
+	headers := nats.Header{}
+	headers.Set("Kai-Failure-Reason", reason)
+	headers.Set("Kai-Source-Sequence", fmt.Sprint(meta.Sequence.Stream))
+	headers.Set("Kai-Source-Stream", meta.Stream)
+	id := fmt.Sprintf("%s:%d", meta.Stream, meta.Sequence.Stream)
+	if err := c.publish(ctx, stream, DeadSubject(queue), id, delivery.Data(), headers); err != nil {
 		return err
 	}
-	_, err := ch.QueueDeclare(queue, true, false, false, false, amqp.Table{
-		"x-queue-type": "quorum", "x-dead-letter-exchange": deadLetterExchange, "x-dead-letter-routing-key": dead,
-	})
+	return delivery.DoubleAck(ctx)
+}
+
+func (c *Client) publish(ctx context.Context, stream, subject, id string, body []byte, headers nats.Header) error {
+	if headers == nil {
+		headers = nats.Header{}
+	}
+	headers.Set("Content-Type", "application/json")
+	request := &nats.Msg{Subject: subject, Header: headers, Data: body}
+	_, err := c.JS.PublishMsg(ctx, request,
+		jetstream.WithExpectStream(stream), jetstream.WithMsgID(id), jetstream.WithRetryAttempts(0))
 	return err
+}
+
+// RejectsPublish reports broker responses that definitively refused the message.
+// A lost confirmation is ambiguous and does not turn into a failed run here.
+func RejectsPublish(err error) bool {
+	if errors.Is(err, jetstream.ErrNoStreamResponse) || errors.Is(err, nats.ErrMaxPayload) {
+		return true
+	}
+	var apiError *jetstream.APIError
+	if errors.As(err, &apiError) {
+		switch apiError.ErrorCode {
+		case 10060, 10077, 10054: // expected stream mismatch, stream limits, message size limit
+			return true
+		}
+	}
+	return false
+}
+
+// KeepAlive renews a delivery while processing runs locally.
+func KeepAlive(ctx context.Context, msg jetstream.Msg) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(AckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				_ = msg.InProgress()
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
