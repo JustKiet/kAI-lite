@@ -77,7 +77,7 @@ func agentTestDB(t *testing.T, dsn string) *ent.Client {
 	return db
 }
 
-func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
+func TestAgentHTTPAgainstPostgresAndS3(t *testing.T) {
 	dsn, endpoint := os.Getenv("AGENT_TEST_DATABASE_URL"), os.Getenv("AGENT_TEST_S3_ENDPOINT")
 	if dsn == "" || endpoint == "" {
 		t.Skip("Set AGENT_TEST_DATABASE_URL and AGENT_TEST_S3_ENDPOINT to run the integration test")
@@ -88,7 +88,10 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.Ready(ctx); err != nil {
+	if err := storage.EnsureBucket(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.ConfigureBucketCORS(ctx, []string{"http://localhost:1420"}); err != nil {
 		t.Fatal(err)
 	}
 	owner, member := common.UID(), common.UID()
@@ -227,7 +230,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		}
 		res.Body.Close()
 		if res.StatusCode >= 300 || res.Header.Get("Access-Control-Allow-Origin") == "" {
-			t.Fatalf("SeaweedFS preflight returned %d without usable CORS headers", res.StatusCode)
+			t.Fatalf("S3 preflight returned %d without usable CORS headers", res.StatusCode)
 		}
 		request, err := http.NewRequest(http.MethodPut, signed, data)
 		if err != nil {
@@ -240,7 +243,7 @@ func TestAgentHTTPAgainstPostgresAndSeaweedFS(t *testing.T) {
 		}
 		res.Body.Close()
 		if res.StatusCode != 200 {
-			t.Fatalf("Presigned SeaweedFS PUT returned HTTP %d", res.StatusCode)
+			t.Fatalf("Presigned S3 PUT returned HTTP %d", res.StatusCode)
 		}
 		payload := `{"display_name":"ZIP package","upload_id":"` + uploadID + `"}`
 		call(t, member, http.MethodPost, "/skills/confirm-upload", payload, 404)

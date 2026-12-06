@@ -16,10 +16,10 @@ services:
     volumes:
       - ./infra/agent/postgres-init.sh:/agent-postgres-init.sh:ro
 
-  seaweedfs:
+  object-storage:
     extends:
       file: infra/storage/compose.yaml
-      service: seaweedfs
+      service: object-storage
 
   svc-agent-mgmt:
     build:
@@ -31,8 +31,8 @@ services:
         condition: service_completed_successfully
       svc-identity:
         condition: service_started
-      seaweedfs:
-        condition: service_started
+      object-storage:
+        condition: service_healthy
     environment:
       DATABASE_URL: postgres://agent:${AGENT_DB_PASSWORD:?Set AGENT_DB_PASSWORD}@postgres:5432/agent?sslmode=disable
       OIDC_ISSUER: ${OIDC_ISSUER:-https://${AUTHELIA_HOST:-auth.kai.test}:${AUTHELIA_PORT:-9000}}
@@ -42,9 +42,9 @@ services:
       SSL_CERT_DIR: /etc/ssl/kai
       IDENTITY_SERVICE_URL: http://svc-identity:8003
       INTERNAL_SIGNING_KEY: ${INTERNAL_SIGNING_KEY:?Set INTERNAL_SIGNING_KEY}
-      S3_ENDPOINT: http://seaweedfs:8333
-      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${SEAWEEDFS_PORT:-8333}}
-      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://seaweedfs:8333}
+      S3_ENDPOINT: http://object-storage:8333
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:${S3_PORT:-${SEAWEEDFS_PORT:-8333}}}
+      S3_WORKER_ENDPOINT: ${S3_WORKER_ENDPOINT:-http://object-storage:8333}
       S3_BUCKET_NAME: ${S3_BUCKET_NAME:-agent-skills}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
@@ -72,4 +72,4 @@ services:
           create_host_path: false
 
 volumes:
-  agent-seaweed-data:
+  object-storage-data:

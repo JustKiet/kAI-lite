@@ -5,7 +5,7 @@ A lightweight reimplementation of the kAI platform. `svc-identity` uses Authelia
 The [MCP gateway](docs/mcp-gateway.md) hosts built-in tools and handles MCP discovery, calls, and connector probes for the agent stack.
 
 - [Run the identity stack and configure Authelia](docs/identity.md)
-- [Run the Agent Service with SeaweedFS](docs/agent.md)
+- [Run the Agent Service with Versity S3 Gateway](docs/agent.md)
 - [Run the Conversation Service and migrate existing chat history](docs/conversation.md)
 - [Run the Chat Service](docs/chat.md)
 - [Run the Agent Worker and verify a chat turn](services/wkr-agent/README.md)
