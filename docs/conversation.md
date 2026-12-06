@@ -4,7 +4,7 @@
 
 ## Local setup
 
-1. Complete [Identity setup](identity.md). Use the shared S3 settings in `.env.example`. Generate independent hex values with `openssl rand -hex 32` for `CONVERSATION_DB_PASSWORD` and `CONVERSATION_RABBITMQ_PASSWORD` and add them to your local environment file.
+1. Complete [Identity setup](identity.md). Use the shared S3 settings in `.env.example`. Generate independent hex values with `openssl rand -hex 32` for `CONVERSATION_DB_PASSWORD` and the [JetStream account passwords](broker.md) and add them to your local environment file.
 2. From the repository root, start the Conversation overlay.
 
    ```sh
@@ -18,9 +18,8 @@ The overlay provisions the dedicated `conversation` database and role on the exi
 | --- | --- |
 | `CONVERSATION_PORT` | Loopback HTTP port `8001`. A host-run binary reads `CONVERSATION_ADDR` for its bind address. |
 | `CONVERSATION_MODE` | `all` runs the API and one consumer. With `api`, deploy a separate `consumer` process against the same database and broker. Run one checkpoint consumer per queue to preserve delivery order. |
-| `CONVERSATION_RABBITMQ_USER` and `CONVERSATION_RABBITMQ_PASSWORD` | Credentials for the overlay broker. The default user is `conversation`. |
-| `CONVERSATION_AMQP_URL` | Optional external broker, including the matching vhost. Set the same broker and vhost on the Worker. |
-| `CHECKPOINT_QUEUE` and `SANDBOX_CLEANUP_QUEUE` | Default to `checkpoint_queue` and `sandbox_cleanup_queue`. `CHECKPOINT_PREFETCH` defaults to `16`. |
+| `NATS_URL`, `NATS_USER`, `NATS_PASSWORD` | Server and account for host-run Conversation. Compose uses its scoped Conversation account. See the [broker runbook](broker.md). |
+| `CHECKPOINT_QUEUE` and `SANDBOX_CLEANUP_QUEUE` | Default to `checkpoint_queue` and `sandbox_cleanup_queue`. The durable checkpoint consumer allows one pending acknowledgment. |
 | `CONVERSATION_S3_BUCKET_NAME` | Defaults to `conversation-artifacts`. `S3_PUBLIC_ENDPOINT` signs browser PUTs and GETs. `S3_WORKER_ENDPOINT` signs Worker PUTs. Both hosts must be reachable by their callers. |
 | `KNOWLEDGE_SERVICE_URL` | Enables signed cleanup of conversation and project uploads. The [Knowledge overlay](../services/svc-knowledge/README.md) sets it automatically. |
 | `HISTORY_MAX_LIMIT` | Caps plain replay at `500` messages by default. |
@@ -41,7 +40,7 @@ Set `CONVERSATION_SERVICE_URL` in Chat, Worker, and Knowledge to the reachable a
 | `POST /blobs`, `POST /blobs/upload-url`, and `POST /blobs/{id}/confirm` | Direct or presigned upload. Confirmation checks ownership and verifies the object before marking it active. |
 | `GET /internal/scopes/{scope_type}/{id}/access` and `GET/PUT /internal/conversations/{id}/sandbox` | Signed, owner-scoped Knowledge access checks and Worker sandbox bindings. |
 
-The consumer keys checkpoints by `(run_id, seq)` and acknowledges a completion after committing its message rows and settlement state. An error settles a run without adding assistant output. A stopped run can keep its partial response. Malformed payloads are rejected and go to the dead-letter queue when the broker queue has dead-lettering configured. A malformed payload with a recoverable run ID can settle that run as failed. Fresh queues use the legacy `llm_dlx` exchange and `.dead` queue suffix. Existing queues keep their original arguments when reused.
+The consumer keys checkpoints by `(run_id, seq)` and acknowledges a completion after committing its message rows and settlement state. An error settles a run without adding assistant output. A stopped run can keep its partial response. Malformed payloads are copied to the JetStream dead-letter stream before acknowledgment. A malformed payload with a recoverable run ID can settle that run as failed.
 
 ## Migrating an existing deployment
 
@@ -60,8 +59,8 @@ go test ./...
 go vet ./...
 ```
 
-To run the end-to-end test, supply a disposable PostgreSQL database, RabbitMQ broker, and S3 bucket using `CONVERSATION_TEST_DATABASE_URL`, `CONVERSATION_TEST_AMQP_URL`, `CONVERSATION_TEST_S3_ENDPOINT`, `CONVERSATION_TEST_S3_BUCKET`, `CONVERSATION_TEST_S3_ACCESS_KEY`, and `CONVERSATION_TEST_S3_SECRET_KEY`. Optionally set `CONVERSATION_TEST_S3_PUBLIC_ENDPOINT` to a second reachable hostname to exercise separate signers. The test creates and drops its PostgreSQL schema and uses unique test queues and artifact keys.
+To run the end-to-end test, supply a disposable PostgreSQL database, JetStream broker, and S3 bucket using `CONVERSATION_TEST_DATABASE_URL`, `CONVERSATION_TEST_NATS_URL`, `CONVERSATION_TEST_S3_ENDPOINT`, `CONVERSATION_TEST_S3_BUCKET`, `CONVERSATION_TEST_S3_ACCESS_KEY`, and `CONVERSATION_TEST_S3_SECRET_KEY`. Optionally set `CONVERSATION_TEST_S3_PUBLIC_ENDPOINT` to a second reachable hostname to exercise separate signers. The test creates and drops its PostgreSQL schema and uses unique test queues and artifact keys.
 
 ```sh
-go test -count=1 -run TestConversationAgainstPostgresRabbitMQAndS3 ./services/svc-conversation/internal/app
+go test -count=1 -run TestConversationAgainstPostgresJetStreamAndS3 ./services/svc-conversation/internal/app
 ```

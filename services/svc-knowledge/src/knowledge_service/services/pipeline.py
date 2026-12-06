@@ -68,6 +68,8 @@ class IngestionPipeline:
             return False
         if job.status == JobStatus.COMPLETED:
             return True  # a redelivery of finished work
+        if job.status == JobStatus.FAILED:
+            return False  # retry the dead-letter handoff for a terminal job
         try:
             await self._run(job_id, doc.id, doc.title, doc.blob_key, doc.original_filename, doc.content_type)
             return True

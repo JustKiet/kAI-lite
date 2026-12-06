@@ -41,7 +41,7 @@ async def main() -> None:
         # depends on must be torn down after it, not before.
         await worker.close()
         await container.events().close()
-        await container.checkpoints().close()
+        await container.broker().close()
         await close_clients()
 
 

@@ -33,6 +33,7 @@ async def main() -> None:
         logger.info("Shutting down the ingestion consumer...")
     finally:
         await consumer.close()
+        await container.broker().close()
 
 
 if __name__ == "__main__":

@@ -10,22 +10,15 @@ import (
 
 	"github.com/JustKiet/kai-desktop/libs/platform-queue"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/data"
-	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
 type Broker struct {
-	URL             string
+	Client          *platformqueue.Client
 	CheckpointQueue string
 	SandboxQueue    string
-	Prefetch        int
+	DeadStream      string
 	Logger          *slog.Logger
-}
-
-func (b *Broker) Validate() error {
-	if _, err := amqp.ParseURI(b.URL); err != nil {
-		return errors.New("invalid Conversation AMQP URL")
-	}
-	return nil
 }
 
 func (b *Broker) Run(ctx context.Context, store *data.Store) {
@@ -48,51 +41,44 @@ func (b *Broker) Run(ctx context.Context, store *data.Store) {
 }
 
 func (b *Broker) consume(ctx context.Context, store *data.Store) error {
-	conn, err := platformqueue.Dial(ctx, b.URL)
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	consumer, err := b.Client.JS.Consumer(startup, b.CheckpointQueue, platformqueue.ConsumerName)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = conn.CloseDeadline(time.Now().Add(2 * time.Second)) }()
-	ch, err := platformqueue.Declare(conn, b.CheckpointQueue, b.Logger)
+	config := consumer.CachedInfo().Config
+	if config.AckPolicy != jetstream.AckExplicitPolicy || config.MaxAckPending != 1 ||
+		config.FilterSubject != platformqueue.Subject(b.CheckpointQueue) ||
+		config.AckWait != platformqueue.AckWait || config.MaxDeliver != -1 {
+		return errors.New("checkpoint consumer must use the provisioned ordered work queue settings")
+	}
+	messages, err := consumer.Messages(jetstream.PullMaxMessages(1))
 	if err != nil {
 		return err
 	}
-	if err := ch.Qos(b.Prefetch, 0, false); err != nil {
-		return err
-	}
-	deliveries, err := ch.ConsumeWithContext(ctx, b.CheckpointQueue, "", false, false, false, false, nil)
-	if err != nil {
-		return err
-	}
-	closed := ch.NotifyClose(make(chan *amqp.Error, 1))
+	defer messages.Stop()
 	b.Logger.Info("consuming Conversation checkpoints", "queue", b.CheckpointQueue)
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case failure := <-closed:
-			if failure != nil {
-				return failure
-			}
-			return errors.New("checkpoint channel closed")
-		case delivery, ok := <-deliveries:
-			if !ok {
-				return errors.New("checkpoint deliveries closed")
-			}
-			if err := b.handle(ctx, store, delivery); err != nil {
-				return err
-			}
+		delivery, err := messages.Next(jetstream.NextContext(ctx))
+		if err != nil {
+			return err
+		}
+		if err := b.handle(ctx, store, delivery); err != nil {
+			return err
 		}
 	}
 }
 
-func (b *Broker) handle(ctx context.Context, store *data.Store, delivery amqp.Delivery) error {
-	checkpoint, err := data.ParseCheckpoint(delivery.Body)
+func (b *Broker) handle(ctx context.Context, store *data.Store, delivery jetstream.Msg) error {
+	stopHeartbeat := platformqueue.KeepAlive(ctx, delivery)
+	defer stopHeartbeat()
+	checkpoint, err := data.ParseCheckpoint(delivery.Data())
 	if err != nil {
 		var reference struct {
 			RunID string `json:"run_id"`
 		}
-		if json.Unmarshal(delivery.Body, &reference) == nil && reference.RunID != "" {
+		if json.Unmarshal(delivery.Data(), &reference) == nil && reference.RunID != "" {
 			attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
 			settleErr := store.FailUnreadableCheckpoint(attempt, reference.RunID)
 			cancel()
@@ -101,10 +87,10 @@ func (b *Broker) handle(ctx context.Context, store *data.Store, delivery amqp.De
 			}
 		}
 		b.Logger.Warn("rejecting unreadable checkpoint", "run_id", reference.RunID)
-		return delivery.Nack(false, false)
+		return b.reject(ctx, delivery, "unreadable_checkpoint")
 	}
 	// Retry the current delivery in place to preserve checkpoint order across
-	// transient database failures. Closing the channel requeues unacked work.
+	// transient database failures. The ack deadline recovers interrupted work.
 	delay := time.Second
 	for {
 		attempt, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -112,10 +98,12 @@ func (b *Broker) handle(ctx context.Context, store *data.Store, delivery amqp.De
 		cancel()
 		switch {
 		case err == nil, errors.Is(err, data.ErrNotFound):
-			return delivery.Ack(false)
+			ack, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			return delivery.DoubleAck(ack)
 		case errors.Is(err, data.ErrForbidden), errors.Is(err, data.ErrInvalidCheckpoint):
 			b.Logger.Warn("rejecting inconsistent checkpoint", "run_id", checkpoint.RunID, "seq", checkpoint.Seq)
-			return delivery.Nack(false, false)
+			return b.reject(ctx, delivery, "inconsistent_checkpoint")
 		default:
 			b.Logger.Warn("checkpoint persistence failed, retrying", "run_id", checkpoint.RunID, "seq", checkpoint.Seq, "error", err)
 			if !wait(ctx, delay) {
@@ -137,36 +125,21 @@ func wait(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
+func (b *Broker) reject(ctx context.Context, delivery jetstream.Msg, reason string) error {
+	attempt, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return b.Client.DeadLetter(attempt, b.DeadStream, b.CheckpointQueue, delivery, reason)
+}
+
 func (b *Broker) DeleteSandbox(ctx context.Context, conversationID, sandboxID, userID string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	conn, err := platformqueue.Dial(ctx, b.URL)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.CloseDeadline(time.Now().Add(time.Second)) }()
-	ch, err := platformqueue.Declare(conn, b.SandboxQueue, b.Logger)
-	if err != nil {
-		return err
-	}
-	if err := ch.Confirm(false); err != nil {
-		return err
-	}
 	body, err := json.Marshal(map[string]string{
 		"conversation_id": conversationID, "sandbox_id": sandboxID, "user_id": userID,
 	})
 	if err != nil {
 		return err
 	}
-	confirmation, err := ch.PublishWithDeferredConfirmWithContext(ctx, "", b.SandboxQueue, false, false, amqp.Publishing{
-		ContentType: "application/json", DeliveryMode: amqp.Persistent, Body: body,
-	})
-	if err != nil {
-		return err
-	}
-	accepted, err := confirmation.WaitContext(ctx)
-	if err == nil && !accepted {
-		return fmt.Errorf("RabbitMQ rejected sandbox cleanup")
-	}
-	return err
+	id := fmt.Sprintf("%s:%s", conversationID, sandboxID)
+	return b.Client.Publish(ctx, b.SandboxQueue, id, body)
 }

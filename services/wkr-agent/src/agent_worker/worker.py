@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
+from kai_queue import Broker, Delivery
 from pydantic import AliasChoices, BaseModel, Field
 
 from agent_worker.assembly import ContentBlockAssembler
@@ -9,11 +9,12 @@ from agent_worker.config import settings as st
 from agent_worker.errors import UserFacingError
 from agent_worker.history import prepare_context
 from agent_worker.ports.cancellation import CancellationListenerPort
-from agent_worker.ports.checkpoint import CheckpointPublisherPort
+from agent_worker.ports.checkpoint import CheckpointDeliveryError, CheckpointPublisherPort
 from agent_worker.ports.events import EventPublisherPort
 from agent_worker.ports.history import ConversationHistoryPort
 from agent_worker.services.agent_service import AgentService
-from agent_worker.adapters.rabbitmq_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.redis_run_claims import RedisRunClaims
 from agent_worker.types import (
     CheckpointEnvelope,
     DocumentMention,
@@ -23,7 +24,6 @@ from agent_worker.types import (
     PageContext,
     RunContext,
 )
-from agent_worker.utils.queue import connect, ensure_topology, get_queue
 
 logger = logging.getLogger(__name__)
 
@@ -128,8 +128,8 @@ class AgentWorker:
     Runs up to `WORKER_CONCURRENCY` inferences at once. Concurrency is safe
     because `_handle` owns everything mutable about a run: `seq` is a local, the
     Redis channel is per-run, and the agent object is stateless per call. The
-    semaphore (not the prefetch alone) is what bounds it — prefetch caps unacked
-    deliveries, the semaphore caps actual work.
+    local pull limit bounds active work, while the durable consumer bounds
+    unacknowledged deliveries across workers.
     """
 
     def __init__(
@@ -140,6 +140,8 @@ class AgentWorker:
         checkpoints: CheckpointPublisherPort,
         cancellations: CancellationListenerPort | None = None,
         sandbox_cleanup: SandboxCleanupConsumer | None = None,
+        broker: Broker | None = None,
+        claims: RedisRunClaims | None = None,
     ) -> None:
         self._service = agent_service
         self._history = history
@@ -148,8 +150,10 @@ class AgentWorker:
         self._cancellations = cancellations
         self._sandbox_cleanup = sandbox_cleanup
         self._cleanup_task: asyncio.Task[None] | None = None
-        self._connection: AbstractRobustConnection | None = None
-        self._semaphore = asyncio.Semaphore(max(1, st.WORKER_CONCURRENCY))
+        self._broker = broker
+        self._claims = claims
+        self._deliveries: set[asyncio.Task[None]] = set()
+        self._cleanup_deliveries: set[asyncio.Task[None]] = set()
         # In-flight runs, so a cancellation signal can find its task.
         self._runs: dict[str, asyncio.Task[None]] = {}
         # Runs already told to stop. asyncio.shield only survives the *first*
@@ -165,44 +169,15 @@ class AgentWorker:
         self._cancel_listener: asyncio.Task[None] | None = None
 
     async def run(self) -> None:
-        connection = await connect()
-        self._connection = connection
-        # The worker owns topology setup for both queues, so a cold environment
-        # is usable whichever service starts first.
-        await ensure_topology(connection, st.LLM_QUEUE, st.CHECKPOINT_QUEUE)
-        channel = await connection.channel()
-        # Prefetch matches the concurrency bound: RabbitMQ will not hand us more
-        # unacked work than we can actually run.
-        await channel.set_qos(prefetch_count=max(1, st.WORKER_CONCURRENCY))
-        queue = await get_queue(channel, st.LLM_QUEUE)
-
+        if self._broker is None:
+            raise RuntimeError("JetStream broker is required")
         if self._cancellations is not None:
-            self._cancel_listener = asyncio.create_task(
-                self._listen_for_cancellations()
-            )
+            self._cancel_listener = asyncio.create_task(self._listen_for_cancellations())
         if self._sandbox_cleanup is not None:
-            self._cleanup_task = asyncio.create_task(self._run_sandbox_cleanup(connection))
-
-        logger.info(
-            "Waiting for messages on %r (concurrency=%d). Press CTRL+C to exit.",
-            st.LLM_QUEUE,
-            st.WORKER_CONCURRENCY,
-        )
-        async with queue.iterator() as iterator:
-            async for message in iterator:
-                # Acquire BEFORE spawning so a saturated worker stops pulling —
-                # this is the backpressure that prefetch=1 used to provide.
-                await self._semaphore.acquire()
-                asyncio.create_task(self._handle_released(message))
-
-    async def _run_sandbox_cleanup(self, connection: AbstractRobustConnection) -> None:
-        assert self._sandbox_cleanup is not None
-        try:
-            await self._sandbox_cleanup.run(connection)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001 - never let this kill the worker
-            logger.exception("Sandbox cleanup consumer stopped")
+            self._cleanup_task = asyncio.create_task(
+                self._sandbox_cleanup.run(self._broker, self._cleanup_deliveries)
+            )
+        await self._broker.consume(st.LLM_QUEUE, st.WORKER_CONCURRENCY, self._handle, self._deliveries)
 
     async def _listen_for_cancellations(self) -> None:
         assert self._cancellations is not None
@@ -234,24 +209,24 @@ class AgentWorker:
             logger.info("Stopping run %s at the user's request", run_id)
         task.cancel()
 
-    async def _handle_released(self, message: AbstractIncomingMessage) -> None:
-        """Run one inference, always releasing the concurrency slot."""
-        try:
-            await self._handle(message)
-        finally:
-            self._semaphore.release()
-
-    async def _handle(self, message: AbstractIncomingMessage) -> None:
+    async def _handle(self, message: Delivery) -> None:
         try:
             agent_input = AgentInput.model_validate_json(message.body.decode("utf-8"))
         except Exception:  # noqa: BLE001
             logger.exception("Dropping unparseable message")
-            # Dead-lettered by the queue's x-dead-letter-exchange (see
-            # utils/queue.py) rather than vanishing.
-            await message.nack(requeue=False)
+            await message.reject("unreadable_agent_input")
             return
 
         run_id = agent_input.run_id
+        if self._claims is not None:
+            state = await self._claims.begin(run_id)
+            if state == b"finished":
+                await message.ack()
+                return
+            if state == b"started":
+                logger.warning("Delivery for run %s arrived after execution started", run_id)
+                await message.reject("run_already_started")
+                return
         current = asyncio.current_task()
         if current is not None:
             self._runs[run_id] = current
@@ -267,7 +242,7 @@ class AgentWorker:
             self._stop_reasons.pop(run_id, None)
 
     async def _run_inference(
-        self, agent_input: AgentInput, message: AbstractIncomingMessage
+        self, agent_input: AgentInput, message: Delivery
     ) -> None:
         channel_name = f"{st.EVENT_CHANNEL_PREFIX}{agent_input.run_id}"
         # Monotonic per-run sequence for the durable checkpoint log; lets the
@@ -319,14 +294,9 @@ class AgentWorker:
             )
             async for event in self._service.run(context, run_ctx, assembler):
                 event.conversation_id = agent_input.conversation_id
-                await self._events.publish(channel_name, event)
-                if event.type in _TERMINAL_TYPES:
-                    terminal_sent = True
-                    # Stream transports need a TTL on the per-run key; publish
-                    # first so a reader mid-replay is never cut short.
-                    await self._events.finalize(channel_name)
+                cancelled = False
                 if event.type in CHECKPOINT_TYPES:
-                    await self._checkpoints.publish(
+                    pending = asyncio.create_task(self._checkpoints.publish(
                         CheckpointEnvelope(
                             run_id=agent_input.run_id,
                             conversation_id=agent_input.conversation_id,
@@ -334,9 +304,22 @@ class AgentWorker:
                             seq=seq,
                             event=event,
                         )
-                    )
+                    ))
+                    try:
+                        await asyncio.shield(pending)
+                    except asyncio.CancelledError:
+                        # Finish confirming this sequence before reserving the
+                        # next one for a partial reply or terminal error.
+                        await pending
+                        cancelled = True
                     seq += 1
-            await message.ack()
+                if event.type in _TERMINAL_TYPES:
+                    terminal_sent = True
+                await self._events.publish(channel_name, event)
+                if event.type in _TERMINAL_TYPES:
+                    await self._events.finalize(channel_name)
+                if cancelled:
+                    raise asyncio.CancelledError
         except asyncio.CancelledError:
             # The user stopped the run, it hit RUN_TIME_LIMIT_SECONDS, or we are
             # draining. Keep whatever it produced (see _record_interrupt), then
@@ -344,7 +327,11 @@ class AgentWorker:
             logger.info("Run %s stopped", agent_input.run_id)
             if not terminal_sent:
                 await self._record_interrupt(agent_input, seq, assembler)
-            await message.ack()
+            await self._ack_run(agent_input.run_id, message)
+            raise
+        except CheckpointDeliveryError:
+            # The broker may have stored this checkpoint before the reply was
+            # lost. Preserve the original delivery and avoid a conflicting event.
             raise
         except Exception as exc:  # noqa: BLE001 - the run's one error boundary
             # Everything below the worker raises instead of reporting, so this
@@ -355,9 +342,12 @@ class AgentWorker:
             if not terminal_sent:
                 detail = str(exc) if isinstance(exc, UserFacingError) else FAILED_REPLY
                 await self._record_terminal_error(agent_input, seq, detail)
-            # Ack to avoid a poison-message redelivery loop; the failure has
-            # been surfaced to the client and recorded as a checkpoint.
-            await message.ack()
+        await self._ack_run(agent_input.run_id, message)
+
+    async def _ack_run(self, run_id: str, message: Delivery) -> None:
+        if self._claims is not None:
+            await self._claims.finish(run_id)
+        await message.ack()
 
     async def _record_interrupt(
         self, agent_input: AgentInput, seq: int, assembler: ContentBlockAssembler
@@ -391,8 +381,6 @@ class AgentWorker:
         channel_name = f"{st.EVENT_CHANNEL_PREFIX}{agent_input.run_id}"
 
         async def _publish() -> None:
-            await self._events.publish(channel_name, event)
-            await self._events.finalize(channel_name)
             await self._checkpoints.publish(
                 CheckpointEnvelope(
                     run_id=agent_input.run_id,
@@ -402,18 +390,15 @@ class AgentWorker:
                     event=event,
                 )
             )
+            await self._events.publish(channel_name, event)
+            await self._events.finalize(channel_name)
 
-        try:
-            await asyncio.shield(_publish())
-            logger.info(
-                "Run %s interrupted; kept %d character(s) of partial output",
-                agent_input.run_id,
-                len(event.content),
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception(
-                "Failed to record partial output for run %s", agent_input.run_id
-            )
+        await asyncio.shield(_publish())
+        logger.info(
+            "Run %s interrupted; kept %d character(s) of partial output",
+            agent_input.run_id,
+            len(event.content),
+        )
 
     async def _record_terminal_error(
         self, agent_input: AgentInput, seq: int, detail: str
@@ -431,8 +416,6 @@ class AgentWorker:
         channel_name = f"{st.EVENT_CHANNEL_PREFIX}{agent_input.run_id}"
 
         async def _publish() -> None:
-            await self._events.publish(channel_name, error)
-            await self._events.finalize(channel_name)
             await self._checkpoints.publish(
                 CheckpointEnvelope(
                     run_id=agent_input.run_id,
@@ -442,13 +425,10 @@ class AgentWorker:
                     event=error,
                 )
             )
+            await self._events.publish(channel_name, error)
+            await self._events.finalize(channel_name)
 
-        try:
-            await asyncio.shield(_publish())
-        except Exception:  # noqa: BLE001
-            logger.exception(
-                "Failed to record terminal error for run %s", agent_input.run_id
-            )
+        await asyncio.shield(_publish())
 
     async def close(self) -> None:
         """Drain in-flight runs, then release the connection.
@@ -465,9 +445,14 @@ class AgentWorker:
             self._cancel_listener = None
         if self._cleanup_task is not None:
             self._cleanup_task.cancel()
+            await asyncio.gather(self._cleanup_task, return_exceptions=True)
             self._cleanup_task = None
+        cleanup = tuple(self._cleanup_deliveries)
+        for task in cleanup:
+            task.cancel()
+        await asyncio.gather(*cleanup, return_exceptions=True)
 
-        in_flight = [t for t in self._runs.values() if not t.done()]
+        in_flight = [t for t in self._deliveries | set(self._runs.values()) if not t.done()]
         if in_flight:
             logger.info(
                 "Draining %d in-flight run(s), up to %.0fs",
@@ -484,6 +469,5 @@ class AgentWorker:
 
         if self._cancellations is not None:
             await self._cancellations.close()
-        if self._connection is not None:
-            await self._connection.close()
-            self._connection = None
+        if self._claims is not None:
+            await self._claims.close()

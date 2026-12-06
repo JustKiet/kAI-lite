@@ -1,12 +1,13 @@
 services:
   wkr-agent:
     build:
-      context: ./services/wkr-agent
+      context: .
+      dockerfile: services/wkr-agent/Dockerfile
     restart: unless-stopped
     stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-45s}
     depends_on:
-      rabbitmq:
-        condition: service_started
+      nats-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       svc-identity:
@@ -24,10 +25,9 @@ services:
       MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
       CONVERSATION_SERVICE_URL: http://svc-conversation:8001
       KNOWLEDGE_SERVICE_URL: ${KNOWLEDGE_SERVICE_URL:-}
-      WORKER_AMQP_URL: ${WORKER_AMQP_URL:-${CHAT_AMQP_URL:-${CONVERSATION_AMQP_URL:-}}}
-      QUEUE_HOST: rabbitmq
-      QUEUE_USER: ${CONVERSATION_RABBITMQ_USER:-conversation}
-      QUEUE_PASSWORD: ${CONVERSATION_RABBITMQ_PASSWORD:?Set CONVERSATION_RABBITMQ_PASSWORD}
+      NATS_URL: nats://nats:4222
+      NATS_USER: kai-worker
+      NATS_PASSWORD: ${NATS_WORKER_PASSWORD:?Set NATS_WORKER_PASSWORD}
       LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
       CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
       SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}

@@ -17,12 +17,13 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/libs/platform-queue"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/app"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/backend"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/runstore"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/transport"
 	"github.com/google/uuid"
-	amqp "github.com/rabbitmq/amqp091-go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -36,10 +37,10 @@ func (testResolver) ByUserID(_ context.Context, id string) (auth.PrincipalRecord
 	return auth.PrincipalRecord{UserID: id}, nil
 }
 
-func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
-	dsn, amqpURL, redisURL := os.Getenv("CHAT_TEST_DATABASE_URL"), os.Getenv("CHAT_TEST_AMQP_URL"), os.Getenv("CHAT_TEST_REDIS_URL")
-	if dsn == "" || amqpURL == "" || redisURL == "" {
-		t.Skip("set CHAT_TEST_DATABASE_URL, CHAT_TEST_AMQP_URL, and CHAT_TEST_REDIS_URL")
+func TestChatAgainstPostgresJetStreamAndRedis(t *testing.T) {
+	dsn, natsURL, redisURL := os.Getenv("CHAT_TEST_DATABASE_URL"), os.Getenv("CHAT_TEST_NATS_URL"), os.Getenv("CHAT_TEST_REDIS_URL")
+	if dsn == "" || natsURL == "" || redisURL == "" {
+		t.Skip("set CHAT_TEST_DATABASE_URL, CHAT_TEST_NATS_URL, and CHAT_TEST_REDIS_URL")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -61,30 +62,28 @@ func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
 		}
 	}()
 
-	broker := &transport.Broker{URL: amqpURL, WorkerQueue: "llm_" + suffix, CheckpointQueue: "checkpoint_" + suffix, Logger: logger}
-	defer broker.Close()
-	conn, err := amqp.Dial(amqpURL)
+	brokerClient, err := platformqueue.Open(natsURL, "", "", "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	channel, err := conn.Channel()
-	if err != nil {
-		t.Fatal(err)
+	defer brokerClient.Close()
+	broker := &transport.Broker{Client: brokerClient, WorkerQueue: "llm_" + suffix, CheckpointQueue: "checkpoint_" + suffix}
+	workQueues := []platformqueue.WorkQueue{
+		{Name: broker.WorkerQueue, MaxAckPending: 8}, {Name: broker.CheckpointQueue, MaxAckPending: 1},
 	}
-	defer channel.Close()
-	sender, err := broker.Prepare(ctx)
-	if err != nil {
-		t.Fatal(err)
+	topology := platformqueue.Topology{
+		Queues: workQueues, DeadStream: "dead_" + suffix, QueueBytes: 1 << 20, DeadBytes: 1 << 20, Replicas: 1,
+		DeadSubjects: []string{platformqueue.DeadSubject(broker.WorkerQueue), platformqueue.DeadSubject(broker.CheckpointQueue)},
 	}
-	sender.Close()
+	js := brokerClient.JS
 	defer func() {
-		for _, name := range []string{broker.WorkerQueue, broker.CheckpointQueue} {
-			for _, queue := range []string{name, name + ".dead"} {
-				_, _ = channel.QueueDelete(queue, false, false, false)
-			}
+		for _, name := range []string{broker.WorkerQueue, broker.CheckpointQueue, topology.DeadStream} {
+			_ = js.DeleteStream(context.Background(), name)
 		}
 	}()
+	if err := platformqueue.Provision(ctx, js, topology); err != nil {
+		t.Fatal(err)
+	}
 
 	key := strings.Repeat("a", 32)
 	chatIdentity, err := auth.NewServiceIdentity("svc-chat", key)
@@ -155,7 +154,7 @@ func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
 			}
 			saved.Store(turn)
 			if rejectNext.Swap(false) {
-				if _, err := channel.QueueDelete(broker.WorkerQueue, false, false, false); err != nil {
+				if err := js.DeleteStream(r.Context(), broker.WorkerQueue); err != nil {
 					t.Errorf("delete disposable worker queue: %v", err)
 				}
 			}
@@ -227,7 +226,7 @@ func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
 			"page_context":{"pathname":"/project","type":"project","title":"Project","summary":"Overview","data":{"large":9007199254740993}}
 		}`)
 	}()
-	body := receiveJob(t, ctx, channel, broker.WorkerQueue)
+	body := receiveJob(t, ctx, js, broker.WorkerQueue)
 	var job app.Job
 	err = json.Unmarshal(body, &job)
 	turn := saved.Load()
@@ -309,9 +308,13 @@ func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"type":"ERROR"`) {
 		t.Fatalf("missing terminal event for unroutable job: %d %s", response.Code, response.Body)
 	}
-	checkpoint := receiveJob(t, ctx, channel, broker.CheckpointQueue)
+	checkpoint := receiveJob(t, ctx, js, broker.CheckpointQueue)
 	if !strings.Contains(string(checkpoint), `"run_id":"`+saved.Load().RunID+`"`) || !strings.Contains(string(checkpoint), `"type":"ERROR"`) {
 		t.Fatalf("unexpected rejection checkpoint: %s", checkpoint)
+	}
+
+	if err := platformqueue.Provision(ctx, js, topology); err != nil {
+		t.Fatal(err)
 	}
 
 	disconnectedCtx, stop := context.WithCancel(ctx)
@@ -321,7 +324,7 @@ func TestChatAgainstPostgresRabbitMQAndRedis(t *testing.T) {
 		strings.NewReader(`{"content":"Disconnect during write","conversation_id":"`+conversation+`"}`))
 	disconnected.Header.Set(auth.IdentityHeader, caller.Mint(user))
 	handler.ServeHTTP(httptest.NewRecorder(), disconnected)
-	published := receiveJob(t, ctx, channel, broker.WorkerQueue)
+	published := receiveJob(t, ctx, js, broker.WorkerQueue)
 	if disconnectedCtx.Err() == nil || !strings.Contains(string(published), `"run_id":"`+saved.Load().RunID+`"`) {
 		t.Fatalf("accepted turn was not dispatched across a disconnect: %s", published)
 	}
@@ -359,25 +362,26 @@ func openTestStore(t *testing.T, ctx context.Context, dsn, namespace string) *ru
 	return store
 }
 
-func receiveJob(t *testing.T, ctx context.Context, channel *amqp.Channel, queue string) []byte {
+func receiveJob(t *testing.T, ctx context.Context, js jetstream.JetStream, queue string) []byte {
 	t.Helper()
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		message, ok, err := channel.Get(queue, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ok {
-			if message.DeliveryMode != amqp.Persistent || message.ContentType != "application/json" {
-				t.Fatalf("unexpected RabbitMQ message headers: %d %q", message.DeliveryMode, message.ContentType)
-			}
-			return message.Body
-		}
-		select {
-		case <-ticker.C:
-		case <-ctx.Done():
-			t.Fatalf("no message on %s: %v", queue, ctx.Err())
-		}
+	consumer, err := js.Consumer(ctx, queue, platformqueue.ConsumerName)
+	if err != nil {
+		t.Fatal(err)
 	}
+	messages, err := consumer.Messages(jetstream.PullMaxMessages(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer messages.Stop()
+	message, err := messages.Next(jetstream.NextContext(ctx))
+	if err != nil {
+		t.Fatalf("receive from %s: %v", queue, err)
+	}
+	if err := message.DoubleAck(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if message.Headers().Get("Content-Type") != "application/json" || message.Headers().Get(jetstream.MsgIDHeader) == "" {
+		t.Fatalf("unexpected JetStream message headers: %v", message.Headers())
+	}
+	return message.Data()
 }

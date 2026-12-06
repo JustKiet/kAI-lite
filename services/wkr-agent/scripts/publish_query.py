@@ -12,11 +12,10 @@ import asyncio
 import os
 import sys
 
-import aio_pika
+from kai_queue import Broker
 
 from agent_worker.config import settings as st
 from agent_worker.types import UserMessage
-from agent_worker.utils.queue import connect, ensure_topology
 from agent_worker.worker import AgentInput
 
 
@@ -32,19 +31,17 @@ async def main(run_id: str, text: str) -> None:
         agent_id=os.environ.get("AGENT_ID"),
     )
 
-    connection = await connect()
-    await ensure_topology(connection, st.LLM_QUEUE)
-    channel = await connection.channel()
-    await channel.default_exchange.publish(
-        aio_pika.Message(
-            body=payload.model_dump_json().encode("utf-8"),
-            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
-            content_type="application/json",
-        ),
-        routing_key=st.LLM_QUEUE,
+    broker = Broker(
+        st.NATS_URL,
+        os.getenv("NATS_PUBLISH_USER", st.NATS_USER),
+        os.getenv("NATS_PUBLISH_PASSWORD", st.NATS_PASSWORD),
+        "chat",
     )
+    try:
+        await broker.publish(st.LLM_QUEUE, payload.model_dump_json().encode(), run_id)
+    finally:
+        await broker.close()
     print(f"[publisher] sent run_id={run_id!r} -> {st.LLM_QUEUE!r}: {text!r}")
-    await connection.close()
 
 
 if __name__ == "__main__":

@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -16,11 +14,13 @@ import (
 	"time"
 
 	auth "github.com/JustKiet/kai-desktop/libs/platform-auth"
+	"github.com/JustKiet/kai-desktop/libs/platform-queue"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/app"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/artifact"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/data"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/queue"
 	"github.com/gin-gonic/gin"
+	"github.com/nats-io/nats.go"
 )
 
 const desktopOrigins = "http://localhost:1420,tauri://localhost,http://tauri.localhost"
@@ -59,19 +59,6 @@ func origins() []string {
 	return origins
 }
 
-func amqpURL() string {
-	if address := os.Getenv("CONVERSATION_AMQP_URL"); address != "" {
-		return address
-	}
-	address := url.URL{
-		Scheme: "amqp",
-		Host:   net.JoinHostPort(env("QUEUE_HOST", "localhost"), env("QUEUE_PORT", "5672")),
-		User:   url.UserPassword(env("QUEUE_USER", "guest"), env("QUEUE_PASSWORD", "guest")),
-		Path:   "/" + env("QUEUE_VHOST", "/"),
-	}
-	return address.String()
-}
-
 func run(logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -83,18 +70,20 @@ func run(logger *slog.Logger) error {
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	prefetch, err := integer("CHECKPOINT_PREFETCH", "16", 65535)
-	if err != nil {
-		return err
-	}
 	broker := &queue.Broker{
-		URL: amqpURL(), Logger: logger, Prefetch: prefetch,
+		Logger: logger, DeadStream: platformqueue.DeadStream,
 		CheckpointQueue: env("CHECKPOINT_QUEUE", "checkpoint_queue"),
 		SandboxQueue:    env("SANDBOX_CLEANUP_QUEUE", "sandbox_cleanup_queue"),
 	}
-	if err := broker.Validate(); err != nil {
+	if err := platformqueue.ValidateNames(broker.CheckpointQueue, broker.SandboxQueue, broker.DeadStream); err != nil {
 		return err
 	}
+	client, err := platformqueue.OpenFromEnv("conversation", nats.RetryOnFailedConnect(true))
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	broker.Client = client
 	startup, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	store, err := data.Open(startup, dsn)

@@ -83,7 +83,7 @@ type Dispatch interface {
 	Close()
 }
 
-var ErrRejected = errors.New("RabbitMQ refused to route or accept the job")
+var ErrRejected = errors.New("JetStream refused to accept the job")
 
 // DependencyStatus reports a downstream HTTP status without exposing its body.
 type DependencyStatus int

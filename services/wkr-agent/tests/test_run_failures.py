@@ -13,6 +13,7 @@ exception's text stays in the log.
 import pytest
 
 from agent_worker.errors import UserFacingError
+from agent_worker.ports.checkpoint import CheckpointDeliveryError
 from agent_worker.services.agent_service import AgentService
 from agent_worker.types import LLMEvent, LLMEventType
 from agent_worker.worker import FAILED_REPLY, AgentInput, AgentWorker
@@ -133,3 +134,48 @@ async def test_a_turn_that_cannot_be_planned_ends_in_one_error_too():
     assert [e.type for e in events.published] == [LLMEventType.START, LLMEventType.ERROR]
     assert events.published[-1].content == FAILED_REPLY
     assert [env.event.type for env in checkpoints.envelopes] == [LLMEventType.ERROR] and message.acked
+
+
+async def test_ambiguous_checkpoint_publish_leaves_delivery_unsettled():
+    class UnconfirmedCheckpoint(Checkpoints):
+        async def publish(self, envelope):
+            self.envelopes.append(envelope)
+            raise CheckpointDeliveryError("lost confirmation")
+
+    events, checkpoints, message = Events(), UnconfirmedCheckpoint(), Message()
+    worker = AgentWorker(
+        agent_service=AgentService(agent=FailingAgent(how="reports"), planner=None),
+        history=History(), events=events, checkpoints=checkpoints,
+    )
+
+    with pytest.raises(CheckpointDeliveryError):
+        await worker._handle(message)
+
+    assert len(checkpoints.envelopes) == 1
+    assert not any(event.type in _TERMINAL for event in events.published)
+    assert not message.acked
+
+
+@pytest.mark.parametrize("claim", [b"started", b"finished"])
+async def test_duplicate_delivery_does_not_restart_inference(claim):
+    class Claims:
+        async def begin(self, run_id):
+            return claim
+
+    class DuplicateMessage(Message):
+        rejected = False
+
+        async def reject(self, reason):
+            assert reason == "run_already_started"
+            self.rejected = True
+
+    events, checkpoints, message = Events(), Checkpoints(), DuplicateMessage()
+    worker = AgentWorker(
+        agent_service=AgentService(agent=FailingAgent(), planner=None),
+        history=History(), events=events, checkpoints=checkpoints, claims=Claims(),
+    )
+    await worker._handle(message)
+
+    assert not events.published and not checkpoints.envelopes
+    assert message.acked == (claim == b"finished")
+    assert message.rejected == (claim == b"started")

@@ -2,7 +2,7 @@
 
 import json
 
-from agent_worker.adapters.rabbitmq_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsumer
 from agent_worker.ports.sandbox import SandboxProvider
 
 
@@ -14,8 +14,7 @@ class Message:
     async def ack(self):
         self.acked = True
 
-    async def nack(self, requeue=True):
-        assert requeue is False  # never loop on a poison message
+    async def reject(self, reason):
         self.nacked = True
 
 

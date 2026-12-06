@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -62,17 +60,4 @@ func origins() ([]string, error) {
 		}
 	}
 	return list, nil
-}
-
-func amqpURL() string {
-	if address := os.Getenv("CHAT_AMQP_URL"); address != "" {
-		return address
-	}
-	address := url.URL{
-		Scheme: "amqp",
-		Host:   net.JoinHostPort(env("QUEUE_HOST", "localhost"), env("QUEUE_PORT", "5672")),
-		User:   url.UserPassword(env("QUEUE_USER", "guest"), env("QUEUE_PASSWORD", "guest")),
-		Path:   "/" + env("QUEUE_VHOST", "/"),
-	}
-	return address.String()
 }

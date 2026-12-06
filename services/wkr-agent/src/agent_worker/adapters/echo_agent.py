@@ -10,7 +10,7 @@ class EchoAgent(AgentPort):
     """A canned streaming agent for exercising the pipeline without a live LLM.
 
     It emits a few DELTA tokens echoing the last user message, then COMPLETED
-    (AgentService sends START) — enough to drive the RabbitMQ -> Redis ->
+    (AgentService sends START) — enough to drive the JetStream -> Redis ->
     client path end to end.
     """
 
