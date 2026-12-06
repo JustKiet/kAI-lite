@@ -1,6 +1,6 @@
 # Agent Service
 
-`svc-agent-mgmt` is the Go port of the Python Agent Service. It owns agent configuration, reusable skills, MCP connector definitions, per-user connector credentials, and the worker's resolved toolset. PostgreSQL stores metadata and SeaweedFS stores skill files through its S3 API. Identity resolves the application users, organization roles, and group memberships used in authorization.
+`svc-agent-mgmt` is the Go port of the Python Agent Service. It owns agent configuration, reusable skills, MCP connector definitions, per-user connector credentials, and the worker's resolved toolset. PostgreSQL stores metadata and Versity S3 Gateway stores skill files. Identity resolves the application users, organization roles, and group memberships used in authorization.
 
 ## Local setup
 
@@ -13,15 +13,16 @@
    curl -fsS http://localhost:8002/health
    ```
 
-The Compose overlay creates a dedicated `agent` database and role on the identity stack's PostgreSQL server. It also works with a PostgreSQL volume created by the base Compose file. SeaweedFS starts with authenticated S3 access, an `agent-skills` bucket, and a persistent volume. The HTTP ports for Agent Service and S3 bind to loopback by default. [SeaweedFS mini setup](https://github.com/seaweedfs/seaweedfs/wiki/Quick-Start-with-weed-mini)
+The Compose overlay creates a dedicated `agent` database and role on the identity stack's PostgreSQL server. It also works with a PostgreSQL volume created by the base Compose file. Versity uses the POSIX backend with the persistent `object-storage-data` volume. Agent creates the `agent-skills` bucket if needed and applies the browser origins from `CORS_ALLOW_ORIGINS`. The HTTP ports for Agent Service and S3 bind to loopback by default. Filesystem backups of the Versity volume must preserve extended attributes, which hold S3 metadata. [Versity POSIX backend](https://github.com/versity/versitygw/wiki/POSIX-Backend)
 
 ## Integrations
 
 | Configuration | Purpose |
 | --- | --- |
-| `S3_ENDPOINT` | Private URL used by the Go service for S3 operations. The Compose overlay uses `http://seaweedfs:8333`. |
+| `S3_ENDPOINT` | Private URL used by the Go service for S3 operations. The Compose overlay uses `http://object-storage:8333`. |
+| `S3_PORT` | Published S3 port, default `8333`. Existing `SEAWEEDFS_PORT` settings are accepted as a fallback. |
 | `S3_PUBLIC_ENDPOINT` | Browser-reachable URL used to sign upload and file-download URLs. Compose defaults to `http://localhost:8333`. |
-| `S3_WORKER_ENDPOINT` | URL used to sign bundle downloads for signed worker requests. Set it to a hostname reachable from the worker's execution environment. Compose defaults to `http://seaweedfs:8333`. |
+| `S3_WORKER_ENDPOINT` | URL used to sign bundle downloads for signed worker requests. Set it to a hostname reachable from the worker's execution environment. Compose defaults to `http://object-storage:8333`. The old `seaweedfs` hostname still resolves on the Compose network. |
 | `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY` | Optional curated catalog loaded from LiteLLM's `/v1/model/info`. The service keeps the last successful catalog if refresh fails and accepts explicit model IDs while the catalog is empty. |
 | `PUBLIC_BASE_URL` | Browser-facing URL of the Agent Service or gateway. OAuth providers return to `/mcp-connectors/oauth/callback`. An HTTPS base enables the OAuth client metadata document. |
 | `OAUTH_RETURN_ORIGINS`, `CORS_ALLOW_ORIGINS` | Comma-separated OAuth redirect and API CORS origins. Defaults are `http://localhost:1420,tauri://localhost,http://tauri.localhost`. |
@@ -40,21 +41,27 @@ Agent and skill visibility is fixed at creation. The management lists include hi
 | --- | --- |
 | `/agents`, `/agents/{id}`, `/agents/{id}/duplicate` | CRUD and personal copies, including the connector links the caller can use. |
 | `/skills`, `/skills/{id}`, `/skills/{id}/files` | Author, list, edit, and delete skills. The skill detail includes `skill_md`. The file download route returns a presigned URL. |
-| `/skills/upload-url`, `/skills/confirm-upload` | Request a 30-minute presigned ZIP PUT, upload to SeaweedFS, then confirm. ZIP validation checks paths, file types, sizes, and the root `SKILL.md` before making the skill available. |
+| `/skills/upload-url`, `/skills/confirm-upload` | Request a 30-minute presigned ZIP PUT, upload to S3, then confirm. ZIP validation checks paths, file types, sizes, and the root `SKILL.md` before making the skill available. |
 | `/agents/{id}/skills`, `/agents/{id}/skills/{skill_id}`, `/agents/{id}/skills/bundle` | Manage skill attachments and resolve the files for a run. |
 | `/mcp-connectors`, `/agents/{id}/connectors` | Manage definitions, probe or test servers, attach connectors with a tool allowlist, and connect with a static header or OAuth. |
 | `/internal/agents/{id}/toolset` | Resolve connector metadata and connection prompts for a worker turn. Requires a signed platform identity with an acting user. |
 | `/internal/mcp-gateway/agents/{id}/toolset`, `/internal/mcp-gateway/agents/{id}/connectors/{id}/credential` | Resolve upstream MCP connections and issue a connector credential to the gateway. Requires a gateway signature with an acting user. |
 | `/models`, `/health` | Retrieve the model catalog and check service liveness. |
 
-## Migrating existing data
+## Replacing SeaweedFS
+
+1. List the configured Agent, Conversation, and Knowledge buckets, including in-progress multipart uploads. Audit keys for file and directory conflicts such as `foo` and `foo/bar`, path components over 255 bytes, and reserved or normalized path components. Resolve incompatible keys and their application references before copying. [Versity object-name mapping](https://github.com/versity/versitygw/wiki/POSIX-Backend#object-name-mapping)
+2. Start Versity on a different port and a separate network with a new volume. Create the same bucket names, then copy objects through S3 with their keys and metadata, including `Content-Type`. For populated buckets, tools such as `rclone copy --metadata` and `rclone check --download` can copy and compare object contents. [rclone S3 documentation](https://rclone.org/s3/)
+3. Pause new uploads and writes, including uploads using outstanding presigned URLs. Reconcile the final bucket inventory, then stop SeaweedFS and start `object-storage` with the prior public endpoint. Restart the storage clients with the new Compose configuration and verify presigned uploads, downloads, and browser preflight. Keep the SeaweedFS container and volume for rollback. Before switching back after new writes, reconcile those objects with SeaweedFS.
+
+## Importing legacy Agent data
 
 The sibling `llm-microservice` checkout is the reference. Its `docs/services/agent.md`, `docs/reference/interfaces.md`, `backends/agent-service`, and `backends/agent-worker` cover the service and worker contracts.
 
 For a cutover rehearsal, use a fresh destination database and bucket.
 
 1. Resolve the old application user, organization, and group IDs against `svc-identity` before importing. Preserve those IDs where possible. If they changed, prepare a mapping for agent and skill owners, connector owners, credential users, and shared scopes. Keep `skills.blob_prefix` aligned with the object keys.
-2. Copy existing skill objects from the MinIO bucket to the SeaweedFS bucket with an S3-compatible copy tool. Preserve the full keys, including the `users/{user_id}/skills/{skill_id}/` prefix. In-progress ZIP uploads can be started again after cutover.
+2. Copy existing skill objects from the MinIO bucket to the Versity bucket with an S3-compatible copy tool. Preserve the full keys, including the `users/{user_id}/skills/{skill_id}/` prefix. In-progress ZIP uploads can be started again after cutover.
 3. Import the legacy PostgreSQL rows for `agent_configs`, `skills`, `mcp_connectors`, `agent_skills`, `agent_mcp_connectors`, `mcp_oauth_clients`, and `mcp_credentials`. Import parent rows before links and credentials. Keep the legacy Fernet key if importing encrypted credentials. OAuth registrations must still match the configured callback URL. Start new OAuth flows at the new endpoint.
 4. Verify privately owned and shared agents, presigned downloads, connector credentials, and worker toolset resolution against the rehearsal. Pause writes to the old service for the final data copy, then switch the gateway and worker to the new URL.
 
@@ -79,14 +86,14 @@ go generate ./services/svc-agent-mgmt/internal/ent
 
 ## Verification
 
-Run `go test ./...` and `go vet ./...` from the repository root. The Agent Service integration test uses PostgreSQL and SeaweedFS when the following variables point to disposable infrastructure.
+Run `go test ./...` and `go vet ./...` from the repository root. The Agent Service integration test uses PostgreSQL and S3 when the following variables point to disposable infrastructure.
 
 - `AGENT_TEST_DATABASE_URL`
 - `AGENT_TEST_S3_ENDPOINT` and `AGENT_TEST_S3_BUCKET`
 - `AGENT_TEST_S3_ACCESS_KEY` and `AGENT_TEST_S3_SECRET_KEY`
 
-The database user needs permission to create and drop its test schema. The test uses unique object prefixes in the existing S3 bucket. Run the integration test directly with the following command.
+The database user needs permission to create and drop its test schema. The test creates the disposable bucket if needed, applies CORS, and uses unique object prefixes.
 
 ```sh
-go test -count=1 -run TestAgentHTTPAgainstPostgresAndSeaweedFS ./services/svc-agent-mgmt/internal/app
+go test -count=1 -run TestAgentHTTPAgainstPostgresAndS3 ./services/svc-agent-mgmt/internal/app
 ```

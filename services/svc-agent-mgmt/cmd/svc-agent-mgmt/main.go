@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -99,12 +100,16 @@ func run(logger *slog.Logger) error {
 	if err := waitForStorage(startup, storage); err != nil {
 		return err
 	}
+	origins := csv(env("CORS_ALLOW_ORIGINS", desktopOrigins))
+	if err := storage.ConfigureBucketCORS(startup, origins); err != nil {
+		logger.Warn("could not configure skill bucket CORS", "error", err)
+	}
 
 	modelCatalog := catalog.NewCatalog(env("MODEL_CATALOG_FALLBACK_DEFAULT_ID", "gpt-4o-mini"))
 	service := app.New(db, app.Config{
 		Auth:    auth.Authenticator{Tokens: tokens, Identity: signer, Resolver: resolver},
 		Storage: storage, Catalog: modelCatalog, Connectors: connectors, UploadLimit: uploadLimit,
-		Origins: csv(env("CORS_ALLOW_ORIGINS", desktopOrigins)),
+		Origins: origins,
 	}, logger)
 	go modelCatalog.Run(stop, os.Getenv("LITELLM_BASE_URL"), os.Getenv("LITELLM_MASTER_KEY"), time.Duration(refresh)*time.Second, logger)
 	go service.RunBlobCleanup(stop)
@@ -139,14 +144,14 @@ func waitForStorage(ctx context.Context, storage *skill.Storage) error {
 	defer ticker.Stop()
 	for {
 		probe, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := storage.Ready(probe)
+		err := storage.EnsureBucket(probe)
 		cancel()
 		if err == nil {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("could not reach the configured S3 bucket")
+			return fmt.Errorf("could not initialize the configured S3 bucket: %w", err)
 		case <-ticker.C:
 		}
 	}
