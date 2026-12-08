@@ -64,7 +64,12 @@ func requireAgent(ctx context.Context, db *ent.Client, id string, p auth.Princip
 		return Record{}, err
 	}
 	a := agentFromRow(row)
-	return a, access.Check("Agent", a.Scope, a.UserID, p, write)
+
+	if err := access.Check("Agent", a.Scope, a.UserID, p, write); err != nil {
+		return Record{}, err
+	}
+
+	return a, nil
 }
 
 func (s *Service) listAgents(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
