@@ -1,3 +1,6 @@
+# Keeps the stack (and its data volumes) named kai-desktop wherever the checkout lives.
+name: kai-desktop
+
 services:
   postgres:
     image: postgres:17-alpine
