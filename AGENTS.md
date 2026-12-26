@@ -2,14 +2,14 @@
 
 ## Repositories
 
-- `kai-desktop/` is the implementation workspace. Put code changes, tests, deployment files, and commits here.
-- `../llm-microservice/` is the reference checkout. Read its docs and implementation to recover platform behavior. Treat it as read-only unless the user explicitly requests changes there. Keep its Git history and local credentials out of this repository.
+- This checkout (`/workspace/Projects/kai/main`, formerly `/workspace/Coding/kai-desktop`) is the implementation workspace. Put code changes, tests, deployment files, and commits here.
+- `/workspace/Coding/llm-microservice/` is the reference checkout. Read its docs and implementation to recover platform behavior. Treat it as read-only unless the user explicitly requests changes there. Keep its Git history and local credentials out of this repository.
 - Machine monitoring lives in `~/Coding/observability-platform/`. Read that project's `AGENTS.md` before adding a Prometheus scrape job or Grafana dashboard. Kai services already appear in the machine resource dashboard by Compose project.
 - The ignored `.legacy/` directory is retired. Use the sibling checkout for reference.
 
 ## Finding code
 
-Use the Codebase Knowledge Graph (codebase-memory-mcp) first in both repositories. Start with `list_projects` and match the project to the repository path. In the usual workspace layout, the graph project names are `workspace-Coding-kai-desktop` and `workspace-Coding-llm-microservice`. If the checkout is missing from the graph or its index is stale, run `index_repository` for that checkout.
+Use the Codebase Knowledge Graph (codebase-memory-mcp) first in both repositories. Start with `list_projects` and match the project to the repository path. In the usual workspace layout, the graph project names are `workspace-Projects-kai-main` and `workspace-Coding-llm-microservice`. If the checkout is missing from the graph or its index is stale, run `index_repository` for that checkout.
 
 1. Use `search_graph` to locate symbols and routes.
 2. Use `trace_path` to follow callers and dependencies.
