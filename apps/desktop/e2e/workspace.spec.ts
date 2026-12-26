@@ -982,3 +982,71 @@ test('tracks document indexing through the confirmed upload ID', async ({ page }
   await progress.getByRole('link', { name: 'Open notes.txt' }).click();
   await expect(page.getByRole('heading', { name: 'New notes' })).toBeVisible();
 });
+
+/** The colour a key cap draws, as [red, green, blue, alpha] from its computed background and text. */
+async function capColours(cap: Locator) {
+  return cap.evaluate((element) => {
+    const probe = document.createElement('canvas').getContext('2d')!;
+    const rgba = (colour: string) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = colour;
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data];
+    };
+    const style = getComputedStyle(element);
+    return { background: rgba(style.backgroundColor), text: rgba(style.color) };
+  });
+}
+
+for (const scheme of ['light', 'dark'] as const) {
+  test(`in ${scheme} mode, the key caps in a primary button are ${scheme === 'light' ? 'white with dark labels' : 'dark with light labels, like the sidebar\'s'}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await open(page, '/agents');
+    const button = pane(page, 'Agents').getByRole('link', { name: 'New agent' });
+    await expect(button).toBeVisible();
+    const cap = await capColours(button.locator('kbd').first());
+    const brightness = ([red, green, blue]: number[]) => (red + green + blue) / 3;
+    // Solid, so the cobalt does not show through.
+    expect(cap.background[3]).toBe(255);
+    if (scheme === 'light') {
+      expect(brightness(cap.background)).toBeGreaterThan(240);
+      expect(brightness(cap.text)).toBeLessThan(40);
+    } else {
+      expect(brightness(cap.background)).toBeLessThan(64);
+      expect(brightness(cap.text)).toBeGreaterThan(240);
+    }
+    // The button's own label stays white in both.
+    expect(await button.evaluate((element) => getComputedStyle(element).color)).toBe('rgb(255, 255, 255)');
+  });
+}
+
+test('a list pane\'s header and the page header beside it are one band: same height, same centre line, 24 px in', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await open(page, '/agents');
+  const list = pane(page, 'Agents');
+  const paneTitle = list.getByRole('heading', { level: 2, name: 'Agents' });
+  await expect(paneTitle).toBeVisible();
+
+  const check = async () => {
+    const [listBox, titleBox, pageTitle] = await Promise.all([list.boundingBox(), paneTitle.boundingBox(), heading(page).boundingBox()]);
+    const centre = (box: { y: number; height: number }) => box.y + box.height / 2;
+    expect(Math.abs(centre(titleBox!) - centre(pageTitle!))).toBeLessThan(1);
+    expect(Math.round(titleBox!.x - listBox!.x)).toBe(24);
+    expect(Math.round(pageTitle!.x - (listBox!.x + listBox!.width))).toBe(24);
+    // Both headers end on the same line: their dividers meet.
+    const bottoms = await page.locator('.astryx-layout-header').evaluateAll((headers) => headers.map((header) => Math.round(header.getBoundingClientRect().bottom)));
+    expect(bottoms.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(bottoms).size).toBe(1);
+  };
+  await check();
+
+  // With an agent open, the detail has no breadcrumb (the pane beside it already says "Agents"), so it keeps the height;
+  // and its actions keep their whole labels while the title shortens.
+  await list.getByRole('link', { name: /Shared reviewer/ }).first().click();
+  await expect(heading(page)).toHaveText('Shared reviewer');
+  await check();
+  for (const name of ['Duplicate to customize', 'Start a chat']) {
+    const action = page.getByRole('button', { name }).or(page.getByRole('link', { name })).first();
+    expect(await action.evaluate((element) => [...element.querySelectorAll('span')].every((span) => span.scrollWidth <= span.clientWidth))).toBe(true);
+  }
+});

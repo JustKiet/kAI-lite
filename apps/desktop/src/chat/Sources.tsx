@@ -27,7 +27,8 @@ const previewByteLimit = 24 * 1024 * 1024;
 export type Panel =
   | { type: 'sources'; citations: Citation[]; focus?: number }
   | { type: 'document'; id: string; title: string }
-  | { type: 'artifact'; file: Artifact };
+  /** `auto`: the agent wrote the file during a live reply and the panel opened by itself, so it leaves the keyboard alone. */
+  | { type: 'artifact'; file: Artifact; auto?: boolean };
 
 export type PreviewKind = 'image' | 'pdf' | 'docx' | 'xlsx' | 'text';
 
@@ -45,7 +46,7 @@ export function previewKind(name: string, mime: string): PreviewKind | undefined
  * One frame for every file and for the source list: a toolbar on top (back or a file icon, the title, the actions and
  * close) and the content scrolling below it. It is a landmark named for what it shows, and Escape closes it.
  */
-function Frame({ icon, title, actions, close, closeLabel, back, children, label }: {
+function Frame({ icon, title, actions, close, closeLabel, back, children, label, takeFocus = true }: {
   icon: LucideIcon;
   title: ReactNode;
   actions?: ReactNode;
@@ -54,6 +55,8 @@ function Frame({ icon, title, actions, close, closeLabel, back, children, label 
   back?: () => void;
   children: ReactNode;
   label: string;
+  /** False when the panel opened by itself: the person may be typing, so the focus stays where it is. */
+  takeFocus?: boolean;
 }) {
   const intl = useIntl();
   const t = (id: string) => intl.formatMessage({ id });
@@ -61,7 +64,9 @@ function Frame({ icon, title, actions, close, closeLabel, back, children, label 
   // The person just asked for this panel, so the keyboard goes into it: on its first control, so Escape closes it and
   // Tab walks its content. Closing hands the focus back to what opened it (the chat screen does that).
   useEffect(() => {
-    frame.current?.querySelector<HTMLElement>('button, a[href]')?.focus({ preventScroll: true });
+    if (takeFocus) frame.current?.querySelector<HTMLElement>('button, a[href]')?.focus({ preventScroll: true });
+    // Only when the panel first opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
     <VStack as="aside" ref={frame} aria-label={label} width="100%" height="100%"
@@ -235,6 +240,7 @@ function SelectedFile({ panel, client, refreshArtifact, close, back, label }: {
 
   return (
     <Frame icon={icon} title={name || t('loading')} close={close} closeLabel={t('chat.closeArtifact')} back={back} label={label}
+      takeFocus={!(panel.type === 'artifact' && panel.auto)}
       actions={(
         <>
           {text != null && (

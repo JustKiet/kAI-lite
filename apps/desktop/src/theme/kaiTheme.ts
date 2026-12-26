@@ -106,11 +106,14 @@ export const kaiTheme = defineTheme({
         '--font-family-code': 'var(--font-family-body)',
       },
     },
+    // Key caps inside a primary button: white caps with dark labels in light mode, and in dark mode the same dark caps
+    // with light labels as everywhere else (the sidebar's 10% white over the page colour, made solid so cobalt does not
+    // show through). The button's own label keeps its on-accent colour in both.
     button: {
       'variant:primary': {
-        '--color-neutral': 'var(--color-on-accent)',
-        '--color-text-primary': 'var(--color-on-light)',
-        '--color-border-emphasized': 'color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent))',
+        '--color-neutral': 'light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))',
+        '--color-text-primary': 'light-dark(var(--color-on-light), var(--color-on-dark))',
+        '--color-border-emphasized': 'light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))',
       },
     },
     // The current page in the sidebar is the app's main highlight: cobalt text and icon on the accent tint.

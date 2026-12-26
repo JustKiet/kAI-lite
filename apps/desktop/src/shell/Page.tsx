@@ -48,6 +48,34 @@ export const ShellContext = createContext<{ sidebarVisible: boolean; showSidebar
 
 export const useShellFrame = () => useContext(ShellContext);
 
+/** Every header row is at least a medium control tall, so a page's header and a list pane's header beside it are both
+ * 64 px and their dividers meet. */
+const paneRow = 40;
+
+/**
+ * A list pane's header (Agents, Skills, Connectors, Admin, Settings): a title, an optional count and the pane's action. It
+ * has PageHeader's height, side inset and centre line, so the two headers read as one band across the screen.
+ */
+export function PaneHeader({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children?: ReactNode }) {
+  return (
+    <LayoutHeader hasDivider padding={3}>
+      <HStack gap={2} vAlign="center" paddingInline={3} minHeight={paneRow}>
+        {/* If the pane is dragged narrow, the title shortens and the action, key caps included, stays whole. */}
+        <StackItem size="fill">
+          <HStack gap={2} vAlign="center">
+            <Heading level={2} maxLines={1}>{title}</Heading>
+            {extra}
+          </HStack>
+        </StackItem>
+        {children != null && <StackItem>{children}</StackItem>}
+      </HStack>
+    </LayoutHeader>
+  );
+}
+
+/** A list pane's body padding: its lists use `edge="outset"`, so their labels sit on the same 24 px line as the header. */
+export const paneBodyPadding = 6;
+
 /**
  * The page header: breadcrumbs above the title, an optional note and the page actions at the end.
  *
@@ -74,7 +102,7 @@ export function PageHeader({ title, crumbs, extra, note, children }: {
   return (
     // 12px above and below, 24px at the sides: the title and the actions line up with a page body's `padding={6}`.
     <LayoutHeader hasDivider padding={3}>
-      <HStack gap={3} vAlign="center" paddingInline={3}>
+      <HStack gap={3} vAlign="center" paddingInline={3} minHeight={paneRow}>
         <StackItem size="fill">
           <VStack gap={1}>
             {crumbs?.length ? (
@@ -88,8 +116,15 @@ export function PageHeader({ title, crumbs, extra, note, children }: {
             </HStack>
           </VStack>
         </StackItem>
-        {note != null && quiet(note)}
-        {children}
+        {/* The actions keep their whole labels; when the row is short of room the title shortens instead. */}
+        {(note != null || children != null) && (
+          <StackItem>
+            <HStack gap={3} vAlign="center">
+              {note != null && quiet(note)}
+              {children}
+            </HStack>
+          </StackItem>
+        )}
       </HStack>
     </LayoutHeader>
   );
@@ -100,7 +135,7 @@ export function PageHeader({ title, crumbs, extra, note, children }: {
  * between 256 and 520 px, and keeps the width the person chose on this device (`saveId` names where it is kept).
  *
  * `list` fills the pane: a header (a title and the "New …" button), then rows in an Astryx <List> or <Table>, then the
- * loading, empty and error states. `children` is the detail: its own <Layout> with a <PageHeader> and the content.
+ * loading, empty and error states. `children` is the detail: its own <Layout> with a <PageHeader> (no breadcrumb: the pane names the list) and the content.
  */
 export function ListDetail({ list, listLabel, saveId, narrow = false, header, end, children }: {
   list: ReactNode;

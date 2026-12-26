@@ -1,8 +1,10 @@
 import { AppShell as Frame, useAppShellMobile } from '@astryxdesign/core/AppShell';
 import { useHotkeys } from '@astryxdesign/core/hooks';
 import { Layout, LayoutContent, LayoutPanel } from '@astryxdesign/core/Layout';
+import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { HStack } from '@astryxdesign/core/Stack';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { useIntl } from 'react-intl';
 import { useLocation, useNavigate } from 'react-router';
 import type { ChatRuns } from '../chat/runs';
 import type { Client } from '../platform/client';
@@ -16,23 +18,30 @@ import { Sidebar, useSections, type SectionId, type Section } from './Sidebar';
 import { leaveHeld, useShell } from './store';
 import { ToastBridge } from './toast';
 
-/** Whether the element is at least `min` px wide, kept current as the window is resized or the sidebar is dragged or collapsed. */
-function useIsAtLeast(min: number) {
-  const [element, setElement] = useState<HTMLElement | null>(null);
-  const [isWide, setIsWide] = useState(false);
+/** The element's width, kept current as the window is resized or the sidebar is dragged or collapsed. */
+function useWidthOf() {
+  const element = useRef<HTMLElement | null>(null);
+  const [attached, setAttached] = useState<HTMLElement | null>(null);
+  const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
-    if (!element) return undefined;
-    const update = () => setIsWide(element.clientWidth >= min);
+    if (!attached) return undefined;
+    const update = () => setWidth(attached.clientWidth);
     update();
     const observer = new ResizeObserver(update);
-    observer.observe(element);
+    observer.observe(attached);
     return () => observer.disconnect();
-  }, [element, min]);
-  return [setElement, isWide] as const;
+  }, [attached]);
+  const ref = useCallback((node: HTMLElement | null) => { element.current = node; setAttached(node); }, []);
+  return [ref, element, width] as const;
 }
 
-/** The aside docks only while the page area keeps room for its 480 px and at least 560 px for the main plane beside it. */
+/**
+ * The aside docks only while the page area keeps room for 480 px of it and at least 560 px for the main plane beside
+ * it. Docked, it starts at half the page area, the conversation the other half; the edge between them drags (or, focused,
+ * the arrow keys, Home and End move it), never past either minimum, and Enter or a double-click goes back to half.
+ */
 const ASIDE = 480;
+const ASIDE_MIN = 400;
 const MAIN_MIN = 560;
 
 /**
@@ -82,12 +91,29 @@ function Page({ client, runs, sections, manage, setManage, children }: {
   const open = isMobile ? isMobileNavOpen : pinned;
   const show = useCallback(() => (isMobile ? openMobileNav() : setPinned(true)), [isMobile, openMobileNav, setPinned]);
 
+  const intl = useIntl();
   const [asideHost, setAsideHost] = useState<HTMLElement | null>(null);
   const [asideOpen, setAsideOpen] = useState(false);
-  const [pageRef, asideRoom] = useIsAtLeast(ASIDE + MAIN_MIN);
-  const asideFits = !isMobile && asideRoom;
+  const [pageRef, pageElement, pageWidth] = useWidthOf();
+  const asideFits = !isMobile && pageWidth >= ASIDE + MAIN_MIN;
+  const half = Math.round(pageWidth / 2);
+  const asideSize = useResizable({
+    defaultSize: '50%',
+    containerRef: pageElement,
+    minSize: ASIDE_MIN,
+    maxSize: Math.max(ASIDE_MIN, pageWidth - MAIN_MIN),
+  });
+  const resetAside = () => asideSize.resize(half);
   const aside = useMemo(() => ({ host: asideHost, fits: asideFits, setOpen: setAsideOpen }), [asideHost, asideFits]);
   const asideShown = asideFits && asideOpen;
+  // The first time it opens it takes half the page area; after that it keeps the width the person dragged it to.
+  const asideSized = useRef(false);
+  const resize = asideSize.resize;
+  useLayoutEffect(() => {
+    if (!asideShown || asideSized.current || half === 0) return;
+    asideSized.current = true;
+    resize(half);
+  }, [asideShown, half, resize]);
 
   // The drawer closes when a destination was chosen. `closeMobileNav` changes with the drawer's state, so only the path may trigger this.
   const closeNav = useRef(closeMobileNav);
@@ -125,7 +151,17 @@ function Page({ client, runs, sections, manage, setManage, children }: {
           </LayoutContent>
         )}
         end={asideFits ? (
-          <LayoutPanel ref={setAsideHost} padding={0} isScrollable={false} width={asideShown ? ASIDE : 0} hasDivider={asideShown} />
+          <>
+            {asideShown && (
+              <ResizeHandle direction="horizontal" isReversed hasDivider resizable={asideSize.props} label={intl.formatMessage({ id: 'chat.resizePanel' })}
+                onDoubleClick={resetAside}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); resetAside(); } }} />
+            )}
+            {/* The host stays mounted while closed, at no width, so a screen can portal into it the moment it opens. */}
+            {asideShown
+              ? <LayoutPanel ref={setAsideHost} padding={0} isScrollable={false} resizable={asideSize.props} />
+              : <LayoutPanel ref={setAsideHost} padding={0} isScrollable={false} width={0} />}
+          </>
         ) : false}
       />
       <CommandPalette client={client} runs={runs} sections={sections} onManage={setManage} />

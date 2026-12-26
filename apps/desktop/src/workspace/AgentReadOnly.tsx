@@ -87,7 +87,7 @@ export function AgentReadOnly({ client, identity, item, skills, links, models, a
     <Layout
       height="fill"
       header={(
-        <PageHeader crumbs={[{ label: t('workspaceAgents'), to: '/agents' }]} title={item.name}>
+        <PageHeader title={item.name}>
           <Button label={t('duplicateAgent')} variant="secondary" size="sm" icon={<Icon icon={Copy} />} isLoading={duplicate.isPending}
             isDisabled={duplicate.isPending} onClick={() => duplicate.mutate()} />
           {!item.hidden_from_members && (

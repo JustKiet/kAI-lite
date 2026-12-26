@@ -111,7 +111,7 @@ function AgentPane({ client, identity, id, managed, models, modelsFailed, retryM
   const flow = useConnectFlow(client);
   const attachmentsFailed = skills.isError || connectors.isError;
   const editable = Boolean(managed.data?.some((item) => item.id === id));
-  const header = (title: string) => <PageHeader crumbs={[{ label: t('workspaceAgents'), to: '/agents' }]} title={title} />;
+  const header = (title: string) => <PageHeader title={title} />;
 
   const reload = useCallback(() => {
     void cache.invalidateQueries({ queryKey: [...key, id] }).then(() => setVersion((current) => current + 1));
@@ -234,7 +234,7 @@ function AgentEditor({ client, identity, item, skills, links, models, modelsFail
     <Layout
       height="fill"
       header={(
-        <PageHeader crumbs={[{ label: t('workspaceAgents'), to: '/agents' }]} title={item ? base.name : t('newAgent')}
+        <PageHeader title={item ? base.name : t('newAgent')}
           note={(
             <HStack aria-live="polite">
               {changes > 0 && <StatusLabel variant="warning" quiet label={t('ws.unsaved', { count: changes })} />}

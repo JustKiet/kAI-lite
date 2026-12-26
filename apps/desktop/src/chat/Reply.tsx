@@ -8,7 +8,7 @@ import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
 import { StatusDot } from '@astryxdesign/core/StatusDot';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { FileText, Image as ImageIcon, Play, RotateCcw, Square, Table2, type LucideIcon } from 'lucide-react';
+import { ChevronRight, FileText, Image as ImageIcon, Play, RotateCcw, Square, Table2, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useIntl } from 'react-intl';
 import type { Artifact, Citation, TraceStep } from '../platform/client';
@@ -108,30 +108,38 @@ export function iconFor(name: string, mime: string): LucideIcon {
   return mime.startsWith('image/') ? ImageIcon : FileText;
 }
 
-/** Files the agent made. The one open in the side panel is marked. */
-export function FileCards({ files, current, open }: { files: Artifact[]; current?: string; open: (file: Artifact) => void }) {
+/**
+ * Files the agent made, one per row across the reply, above its sources: they are what the person asked for. The one
+ * open in the side panel is marked. `label` adds the "Files" heading (the list under a reply has it; a file placed
+ * inline in the text does not).
+ */
+export function FileCards({ files, current, open, label = false }: { files: Artifact[]; current?: string; open: (file: Artifact) => void; label?: boolean }) {
   const intl = useIntl();
+  const t = (id: string) => intl.formatMessage({ id });
   if (!files.length) return null;
+  const rows = files.map((file) => {
+    const isOpen = current === file.blob_id;
+    const meta = [kindLabel(file.name, file.mime), formatSize(intl, file.size), isOpen ? t('chat.fileOpen') : undefined].filter(Boolean).join(' · ');
+    return (
+      <ClickableCard key={file.blob_id} label={file.name} variant={isOpen ? 'blue' : 'muted'} padding={3} width="100%" onClick={() => open(file)}>
+        <HStack gap={3} vAlign="center" width="100%">
+          <Icon icon={iconFor(file.name, file.mime)} size="md" color="secondary" />
+          <StackItem size="fill">
+            <VStack gap={0}>
+              <Text type="label" weight="semibold" maxLines={1}>{file.name}</Text>
+              <Text type="supporting" color="secondary" maxLines={1}>{meta}</Text>
+            </VStack>
+          </StackItem>
+          <Icon icon={ChevronRight} size="sm" color="secondary" />
+        </HStack>
+      </ClickableCard>
+    );
+  });
   return (
-    <HStack gap={2} wrap="wrap">
-      {files.map((file) => {
-        const isOpen = current === file.blob_id;
-        const meta = [kindLabel(file.name, file.mime), formatSize(intl, file.size), isOpen ? intl.formatMessage({ id: 'chat.fileOpen' }) : undefined].filter(Boolean).join(' · ');
-        return (
-          <ClickableCard key={file.blob_id} label={file.name} variant={isOpen ? 'blue' : 'muted'} padding={3} maxWidth={320} onClick={() => open(file)}>
-            <HStack gap={3} vAlign="center" width="100%">
-              <Icon icon={iconFor(file.name, file.mime)} size="md" color="secondary" />
-              <StackItem size="fill">
-                <VStack gap={0}>
-                  <Text type="label" weight="semibold" maxLines={1}>{file.name}</Text>
-                  <Text type="supporting" color="secondary" maxLines={1}>{meta}</Text>
-                </VStack>
-              </StackItem>
-            </HStack>
-          </ClickableCard>
-        );
-      })}
-    </HStack>
+    <VStack as={label ? 'section' : undefined} gap={2} width="100%" aria-label={label ? t('chat.files') : undefined}>
+      {label && <Text type="supporting" color="secondary" aria-hidden="true">{t('chat.files')}</Text>}
+      {rows}
+    </VStack>
   );
 }
 

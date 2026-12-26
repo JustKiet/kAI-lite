@@ -24,6 +24,11 @@ export async function installFixture(page: Page, rich = false) {
       { blob_id: 'image', name: 'chart.png', mime: 'image/png', size: 68, url: 'http://localhost:8333/conversation-artifacts/chart.png' },
       { blob_id: 'archive', name: 'evidence.zip', mime: 'application/zip', size: 256, url: 'http://localhost:8333/conversation-artifacts/evidence.zip' },
     ];
+    // `fixture.liveFiles` has the agent write two files while the reply is still running (before HOLD): a web page and a JSON list.
+    const liveFiles = [
+      { blob_id: 'page', name: 'report.html', mime: 'text/html', size: 420, url: 'http://localhost:8333/conversation-artifacts/report.html' },
+      { blob_id: 'records', name: 'suppliers.json', mime: 'application/json', size: 160, url: 'http://localhost:8333/conversation-artifacts/suppliers.json' },
+    ];
     const citations = [{ citation_type: 'document', title: files[0].title, source: files[0].id, content: 'Audit source passage' }];
     // `fixture.webSources` gives a reply eight web sources with long titles, for the source cards.
     const webSources = Array.from({ length: 8 }, (_, index) => ({
@@ -121,6 +126,9 @@ export async function installFixture(page: Page, rich = false) {
                     `id: ${turn}-0\ndata: ${JSON.stringify({ type: 'DELTA', content: answer })}\n\n`,
                     ...(sessionStorage.getItem('fixture.webSources') ? [
                       `id: ${turn}-w\ndata: ${JSON.stringify({ type: 'CITATIONS', citations: webSources })}\n\n`,
+                    ] : []),
+                    ...(sessionStorage.getItem('fixture.liveFiles') ? [
+                      `id: ${turn}-f\ndata: ${JSON.stringify({ type: 'ARTIFACT', artifacts: liveFiles })}\n\n`,
                     ] : []),
                     // A held reply stays open until the test calls window.__release().
                     ...(sessionStorage.getItem('fixture.hold') ? ['HOLD'] : []),
@@ -271,6 +279,22 @@ export async function installFixture(page: Page, rich = false) {
                 response = url.searchParams.get('X-Amz-Signature') === 'fresh-signature'
                   ? { status: 200, type: 'text/plain', chunks: ['Generated preview text'] }
                   : { status: 403, type: 'text/plain', chunks: ['Expired URL'] };
+              } else if (url.pathname === '/conversation-artifacts/report.html') {
+                // A page that tries everything the preview must stop: a script, an outside image and style sheet, a form.
+                response = { status: 200, type: 'text/html', chunks: [[
+                  '<!doctype html><html><head><title>Report</title>',
+                  '<link rel="stylesheet" href="https://outside.example/style.css">',
+                  '<style>h1 { color: rgb(0, 128, 0); }</style></head>',
+                  '<body><h1>Quarterly report</h1><p id="note">Static text</p>',
+                  '<img src="https://outside.example/pixel.png" alt="outside">',
+                  '<script>document.getElementById("note").textContent = "Script ran"; parent.postMessage("script ran", "*");</script>',
+                  '<form action="https://outside.example/post"><button>Send</button></form></body></html>',
+                ].join('')] };
+              } else if (url.pathname === '/conversation-artifacts/suppliers.json') {
+                response = { status: 200, type: 'application/json', chunks: [JSON.stringify([
+                  { name: 'Acme', country: 'VN', score: 92 },
+                  { name: 'Globex', country: 'SG', score: 78, tags: ['audit', 'late'] },
+                ])] };
               } else if (url.pathname === '/conversation-artifacts/chart.png') {
                 response = {
                   status: 200, type: 'image/png',

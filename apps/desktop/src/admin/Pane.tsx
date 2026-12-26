@@ -1,11 +1,11 @@
 import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
-import { Heading, Text } from '@astryxdesign/core/Text';
+import { HStack, VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
 import { Building2, CornerDownRight, Plus, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useText } from '../workspace/text';
@@ -13,6 +13,7 @@ import { useAdmin } from './context';
 import type { Place } from './data';
 import { groupRows } from './model';
 import { carryTab, pathFor, samePlace, type Tab } from './routes';
+import { PaneHeader, paneBodyPadding } from '../shell/Page';
 
 const count = (value: number) => <Text type="supporting" color="secondary" hasTabularNumbers>{value}</Text>;
 
@@ -92,16 +93,13 @@ export function Pane({ place, tab }: { place: Place; tab: Tab }) {
     <Layout
       height="fill"
       header={(
-        <LayoutHeader hasDivider padding={3}>
-          <HStack gap={2} vAlign="center">
-            <StackItem size="fill"><Heading level={2}>{t('ad.title')}</Heading></StackItem>
-            {access.orgAdmin && (
-              <Button label={t('ad.newGroup')} variant="primary" size="sm" icon={<Icon icon={Plus} />} onClick={() => openGroup({ kind: 'create' })} />
-            )}
-          </HStack>
-        </LayoutHeader>
+        <PaneHeader title={t('ad.title')}>
+          {access.orgAdmin && (
+            <Button label={t('ad.newGroup')} variant="primary" size="sm" icon={<Icon icon={Plus} />} onClick={() => openGroup({ kind: 'create' })} />
+          )}
+        </PaneHeader>
       )}
-      content={<LayoutContent padding={3}>{body}</LayoutContent>}
+      content={<LayoutContent padding={paneBodyPadding}>{body}</LayoutContent>}
     />
   );
 }

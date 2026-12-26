@@ -415,9 +415,9 @@ export const kaiTheme = {
         "color": "var(--color-on-error-muted)"
       },
       "variant:primary": {
-        "--color-neutral": "var(--color-on-accent)",
-        "--color-text-primary": "var(--color-on-light)",
-        "--color-border-emphasized": "color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent))"
+        "--color-neutral": "light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))",
+        "--color-text-primary": "light-dark(var(--color-on-light), var(--color-on-dark))",
+        "--color-border-emphasized": "light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))"
       }
     },
     "badge": {

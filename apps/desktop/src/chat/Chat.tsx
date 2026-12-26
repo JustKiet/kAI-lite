@@ -304,8 +304,9 @@ export function Chat({ client, runs, profile, embedded }: {
   }, [queued, running, stateKey]);
 
   function openPanel(next: Panel) {
-    // Closing the panel returns focus to what opened it.
-    if (!panel && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
+    // Closing the panel returns focus to what opened it. A panel that opened by itself never took the focus.
+    const auto = next.type === 'artifact' && next.auto;
+    if (!panel && !auto && document.activeElement instanceof HTMLElement) opener.current = document.activeElement;
     setPanels(next.type === 'sources' ? [next] : (current) => current[0]?.type === 'sources' ? [current[0], next] : [next]);
   }
 
@@ -369,6 +370,28 @@ export function Chat({ client, runs, profile, embedded }: {
   const promptOfRun = run?.turn != null ? visible.find((item) => item.role === 'user' && item.turn_seq === run.turn) : undefined;
   const retryRun = promptOfRun && promptOfRun.turn_seq > 0 ? () => requestReplay(promptOfRun, promptOfRun.content, true) : undefined;
   const currentFile = panel?.type === 'artifact' ? panel.file.blob_id : undefined;
+
+  // A file the agent writes during a live reply opens by itself, the newest one, when the panel can sit beside the chat
+  // (a sheet over the chat would hide the reply as it streams). Files already there when the chat is shown, an old
+  // reply's, stay closed until clicked; so does a file the person closed.
+  const liveFiles = run?.artifacts ?? [];
+  const liveFileIds = liveFiles.map((file) => file.blob_id).join('|');
+  const seenFiles = useRef<{ key: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    const seen = seenFiles.current;
+    if (!seen || seen.key !== stateKey) {
+      // A finished run's files are old news. A running one's are not: a new chat takes its id while its reply streams.
+      seenFiles.current = { key: stateKey, ids: new Set(running ? [] : liveFiles.map((file) => file.blob_id)) };
+      if (!running) return;
+    }
+    const current = seenFiles.current!;
+    const fresh = liveFiles.filter((file) => !current.ids.has(file.blob_id));
+    for (const file of fresh) current.ids.add(file.blob_id);
+    const newest = fresh.at(-1);
+    if (newest && running && !embedded && (asideHost || beside)) openPanel({ type: 'artifact', file: newest, auto: true });
+    // Only new files matter; the rest is read when they arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateKey, liveFileIds, running]);
   const sourcesPanel = (shown: Panel) => (
     <SourcesPanel panel={shown} client={client} open={openPanel} close={closePanels}
       back={panels.length > 1 ? () => setPanels((current) => current.slice(0, -1)) : undefined}

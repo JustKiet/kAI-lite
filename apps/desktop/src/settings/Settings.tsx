@@ -1,13 +1,12 @@
 import { useListFocus } from '@astryxdesign/core/hooks';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
-import { Heading } from '@astryxdesign/core/Text';
 import { Globe, Keyboard as KeyboardIcon, Shield, Sun, User, type LucideIcon } from 'lucide-react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import type { Client } from '../platform/client';
 import type { WorkspaceIdentity } from '../platform/session';
-import { ListDetail } from '../shell/Page';
+import { ListDetail, PaneHeader, paneBodyPadding } from '../shell/Page';
 import type { Section } from '../shell/Sidebar';
 import { Appearance } from './Appearance';
 import { Keyboard } from './Keyboard';
@@ -73,8 +72,8 @@ export function Settings({ client, identity, sections }: { client: Client; ident
       list={(
         <Layout
           height="fill"
-          header={<LayoutHeader hasDivider padding={3}><Heading level={2}>{t('settings')}</Heading></LayoutHeader>}
-          content={<LayoutContent padding={3}><SectionList items={items} selected={selected} /></LayoutContent>}
+          header={<PaneHeader title={t('settings')} />}
+          content={<LayoutContent padding={paneBodyPadding}><SectionList items={items} selected={selected} /></LayoutContent>}
         />
       )}
     >

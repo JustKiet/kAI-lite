@@ -2,6 +2,7 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
+import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { StackItem, VStack } from '@astryxdesign/core/Stack';
@@ -13,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { useIntl } from 'react-intl';
 import { Markdown } from './Markdown';
+import { withPagePolicy } from './pagePolicy';
 import type { PreviewKind } from './Sources';
 
 const textLimit = 320_000;
@@ -34,7 +36,7 @@ export function PreviewBody({ bytes, kind, mime, name, text, onMeta }: {
     case 'docx':
     case 'xlsx': return <OfficePreview bytes={bytes} kind={kind} onMeta={onMeta} />;
     case 'image': return <ImagePreview bytes={bytes} mime={mime} />;
-    case 'text': return <TextPreview name={name} text={text ?? new TextDecoder().decode(bytes.subarray(0, textLimit))} truncated={bytes.length > textLimit} onMeta={onMeta} />;
+    case 'text': return <TextPreview name={name} mime={mime} text={text ?? new TextDecoder().decode(bytes.subarray(0, textLimit))} truncated={bytes.length > textLimit} onMeta={onMeta} />;
   }
 }
 
@@ -102,8 +104,10 @@ const codeLanguages: Record<string, string> = {
   json: 'json', yaml: 'yaml', yml: 'yaml', css: 'css', html: 'html', htm: 'html', xml: 'xml', svg: 'svg',
 };
 
-function TextPreview({ name, text, truncated, onMeta }: { name: string; text: string; truncated: boolean; onMeta?: Meta }) {
+function TextPreview({ name, mime, text, truncated, onMeta }: { name: string; mime: string; text: string; truncated: boolean; onMeta?: Meta }) {
   const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
+  if (extension === 'html' || extension === 'htm' || mime === 'text/html') return <HtmlPreview text={text} truncated={truncated} onMeta={onMeta} />;
+  if (extension === 'json' || mime === 'application/json') return <JsonPreview text={text} truncated={truncated} onMeta={onMeta} />;
   if (extension === 'md') return <MarkdownPreview text={text} truncated={truncated} onMeta={onMeta} />;
   if (extension === 'csv' || extension === 'tsv') return <TablePreview text={text} delimiter={extension === 'tsv' ? '\t' : ','} truncated={truncated} onMeta={onMeta} />;
   if (extension === 'log') return <LogPreview text={text} truncated={truncated} onMeta={onMeta} />;
@@ -160,6 +164,78 @@ function LogPreview({ text, truncated, onMeta }: { text: string; truncated: bool
 }
 
 type Row = Record<string, unknown>;
+
+/** An HTML file: the page as a browser would draw it, in a sandbox with scripts off, or its source. */
+function HtmlPreview({ text, truncated, onMeta }: { text: string; truncated: boolean; onMeta?: Meta }) {
+  const intl = useIntl();
+  const t = (id: string) => intl.formatMessage({ id });
+  const [view, setView] = useState('page');
+  const page = useMemo(() => withPagePolicy(text), [text]);
+  return (
+    <VStack gap={3}>
+      <SegmentedControl label={t('chat.preview.view')} value={view} onChange={setView} size="sm">
+        <SegmentedControlItem value="page" label={t('chat.preview.page')} />
+        <SegmentedControlItem value="source" label={t('chat.preview.source')} />
+      </SegmentedControl>
+      {view === 'page' ? (
+        <>
+          {/* Astryx has no frame component. An empty sandbox turns scripts, forms, pop-ups and navigation off, and the page
+              gets an origin of its own, so it cannot reach the app. It is drawn on a light canvas, as the file expects. */}
+          <iframe title={t('chat.preview.pageFrame')} sandbox="" srcDoc={page} referrerPolicy="no-referrer"
+            style={{ display: 'block', width: '100%', height: '70vh', border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-element)', colorScheme: 'light', background: 'Canvas' }} />
+          <Note>{t('chat.preview.pageNote')}</Note>
+          {truncated && <Truncated />}
+        </>
+      ) : <CodePreview text={text} language="html" truncated={truncated} onMeta={onMeta} />}
+    </VStack>
+  );
+}
+
+/** A cell's text: plain values as they are, anything nested as compact JSON. */
+function cellText(value: unknown) {
+  if (value == null) return '';
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/** JSON: a list of records is a table (a column per key, in order of first use), anything else formatted code. */
+function JsonPreview({ text, truncated, onMeta }: { text: string; truncated: boolean; onMeta?: Meta }) {
+  const parsed = useMemo(() => {
+    // A file cut short is not valid JSON; it is shown as it came.
+    if (truncated) return undefined;
+    try { return { value: JSON.parse(text) as unknown }; } catch { return undefined; }
+  }, [text, truncated]);
+  const value = parsed?.value;
+  if (Array.isArray(value) && value.length > 0 && value.every((item) => item != null && typeof item === 'object' && !Array.isArray(item))) {
+    return <JsonTable records={value as Row[]} onMeta={onMeta} />;
+  }
+  return <CodePreview text={parsed ? JSON.stringify(value, null, 2) : text} language="json" truncated={truncated} onMeta={onMeta} />;
+}
+
+function JsonTable({ records, onMeta }: { records: Row[]; onMeta?: Meta }) {
+  const intl = useIntl();
+  const shown = records.slice(0, rowLimit);
+  const keys = useMemo(() => {
+    const found: string[] = [];
+    for (const record of records.slice(0, rowLimit)) for (const key of Object.keys(record)) if (!found.includes(key)) found.push(key);
+    return found;
+  }, [records]);
+  const columns = useMemo(() => keys.map((key, index): TableColumn<Row> => ({
+    key: `c${index}`,
+    header: key,
+    align: records.slice(0, rowLimit).every((record) => record[key] == null || typeof record[key] === 'number') ? 'end' : 'start',
+  })), [keys, records]);
+  const data = useMemo(() => records.slice(0, rowLimit).map((record): Row =>
+    Object.fromEntries(keys.map((key, index) => [`c${index}`, cellText(record[key])]))), [records, keys]);
+  useMeta(onMeta, useMemo(() => intl.formatMessage({ id: 'chat.preview.items' }, { count: records.length }), [intl, records.length]));
+  return (
+    <VStack gap={3}>
+      <Table columns={columns} data={data} density="compact" aria-label={intl.formatMessage({ id: 'filePreview' })} />
+      {records.length > shown.length && (
+        <Note>{intl.formatMessage({ id: 'chat.preview.firstItems' }, { shown: intl.formatNumber(rowLimit), total: intl.formatNumber(records.length) })}</Note>
+      )}
+    </VStack>
+  );
+}
 
 function TablePreview({ text, delimiter, truncated, onMeta }: { text: string; delimiter: string; truncated: boolean; onMeta?: Meta }) {
   const intl = useIntl();

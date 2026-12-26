@@ -532,3 +532,122 @@ test('shows six sources in two rows of three, cuts long lines short, and shows t
   await expect(tip).toContainText('Source 1: a long headline that runs well past the width of one card in the reply');
   await expect(tip).toContainText('https://news1.example.com/markets/2026/a-very-long-article-path-1');
 });
+
+/** The docked side panel showing a file. */
+const filePanel = (page: Page, name: string) => page.getByRole('complementary', { name: `Artifact: ${name}` });
+
+test('a file the agent writes opens by itself beside the chat, the newest one, and leaves the cursor in the message box', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await start(page, { hold: 'on', liveFiles: 'on' });
+  await messageBox(page).fill('Make the files');
+  await page.keyboard.press('Enter');
+
+  // The reply is still being written, and its newest file is open; the cursor stays where the person was typing.
+  await expect(filePanel(page, 'suppliers.json')).toBeVisible();
+  await expect(page.getByText('Writing', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Message kAI');
+
+  // A list of records is a table, a column per key; nested values read as JSON.
+  const table = filePanel(page, 'suppliers.json').getByRole('table');
+  await expect(table.getByRole('columnheader')).toHaveText(['name', 'country', 'score', 'tags']);
+  await expect(table.getByRole('cell', { name: 'Acme' })).toBeVisible();
+  await expect(table.getByRole('cell', { name: '["audit","late"]' })).toBeVisible();
+  await expect(filePanel(page, 'suppliers.json').getByText('2 items')).toBeVisible();
+
+  // Once closed it stays closed: the reply ending (which lists its files again) does not open it, nor does showing the chat again.
+  await filePanel(page, 'suppliers.json').getByRole('button', { name: 'Close artifact panel' }).click();
+  await release(page);
+  await expect(page.getByText('Writing', { exact: true })).toBeHidden();
+  await expect(page.getByRole('complementary', { name: /^Artifact:/ })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Fixture reply to Make the files')).toBeVisible();
+  await expect(page.getByRole('complementary', { name: /^Artifact:/ })).toHaveCount(0);
+});
+
+test('shows an HTML file as a page with scripts off and nothing from other sites, or as its source', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  const outside: { url: string; failure?: string }[] = [];
+  page.on('request', (request) => { if (request.url().includes('outside.example')) outside.push({ url: request.url() }); });
+  page.on('requestfailed', (request) => {
+    const entry = outside.find((item) => item.url === request.url());
+    if (entry) entry.failure = request.failure()?.errorText;
+  });
+  const responses: string[] = [];
+  page.on('response', (response) => { if (response.url().includes('outside.example')) responses.push(response.url()); });
+  await start(page, { hold: 'on', liveFiles: 'on' });
+  await messageBox(page).fill('Make the files');
+  await send(page).click();
+  await expect(filePanel(page, 'suppliers.json')).toBeVisible();
+  await page.getByText('report.html', { exact: true }).first().click();
+
+  const panel = filePanel(page, 'report.html');
+  const frame = panel.locator('iframe[title="Page preview"]');
+  await expect(frame).toHaveAttribute('sandbox', '');
+  const inside = frame.contentFrame();
+  await expect(inside.getByRole('heading', { name: 'Quarterly report' })).toBeVisible();
+  // The script never ran, and the outside style sheet and image never reached the network.
+  await expect(inside.locator('#note')).toHaveText('Static text');
+  await expect.poll(() => outside.length).toBe(2);
+  expect(outside.every((item) => item.failure === 'csp')).toBe(true);
+  expect(responses).toEqual([]);
+  await expect(panel.getByText('Scripts, forms, links and anything from other sites are off in this preview.')).toBeVisible();
+
+  // The source is a click away.
+  await panel.getByRole('radio', { name: 'Source' }).click();
+  await expect(frame).toHaveCount(0);
+  await expect(panel.getByLabel('File contents')).toContainText('<script>');
+});
+
+test('the docked panel starts at half the page, and its edge drags, steps with the keys and goes back to half', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await start(page, { hold: 'on', liveFiles: 'on' });
+  await messageBox(page).fill('Make the files');
+  await send(page).click();
+  const panel = filePanel(page, 'suppliers.json');
+  await expect(panel).toBeVisible();
+
+  const main = (await page.locator('#astryx-app-shell-main').boundingBox())!;
+  const half = main.width / 2;
+  const width = async () => (await panel.boundingBox())!.width;
+  expect(Math.abs(await width() - half)).toBeLessThanOrEqual(2);
+
+  const edge = page.getByRole('separator', { name: 'Resize panel' });
+  await edge.focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  expect(Math.abs(await width() - half)).toBeGreaterThan(8);
+  await page.keyboard.press('Enter');
+  expect(Math.abs(await width() - half)).toBeLessThanOrEqual(2);
+
+  // Dragged as far as it goes, the conversation keeps at least 560 px.
+  const box = (await edge.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(main.x + 100, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  expect(main.width - await width()).toBeGreaterThanOrEqual(558);
+  await edge.dblclick();
+  expect(Math.abs(await width() - half)).toBeLessThanOrEqual(2);
+});
+
+test('a reply lists its files one per row, full width, above its sources', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await start(page, { hold: 'on', liveFiles: 'on', webSources: 'on' });
+  await messageBox(page).fill('Weather report');
+  await send(page).click();
+  const reply = page.getByRole('article', { name: 'kAI' });
+  const files = reply.getByRole('region', { name: 'Files' }).or(reply.locator('section[aria-label="Files"]')).first();
+  const sources = reply.getByRole('region', { name: 'Sources' }).or(reply.locator('section[aria-label="Sources"]')).first();
+  await expect(files).toBeVisible();
+  await expect(sources).toBeVisible();
+
+  const list = (await files.boundingBox())!;
+  // The cards themselves (each holds a button that opens the file).
+  const rows = ['report.html', 'suppliers.json'].map((name) => files.locator('.astryx-clickable-card').filter({ has: page.getByRole('button', { name }) }));
+  const [first, second] = await Promise.all(rows.map(async (row) => (await row.boundingBox())!));
+  // One per row: the second sits under the first, and each spans the list.
+  expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+  for (const row of [first, second]) expect(Math.abs(row.width - list.width)).toBeLessThanOrEqual(1);
+  // The files come before the sources.
+  expect(list.y + list.height).toBeLessThanOrEqual((await sources.boundingBox())!.y);
+});

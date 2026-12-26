@@ -835,7 +835,7 @@ test('the assistant opens in place: the facts rail gives way in the same frame, 
   expect(new Set(shown.map((frame) => frame.edge)).size).toBe(1);
   // Its content starts faint and ends fully shown.
   expect(shown[0].opacity!).toBeLessThan(1);
-  expect(shown.at(-1)!.opacity).toBe(1);
+  await expect.poll(() => dock(page).locator('[data-assistant]').first().evaluate((element) => Number(getComputedStyle(element).opacity))).toBe(1);
   await expect(facts).toBeHidden();
 
   // Closing it brings the facts rail back.

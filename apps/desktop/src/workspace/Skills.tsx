@@ -67,7 +67,7 @@ export function Skills({ client, identity }: Props) {
     ) : undefined,
   }));
   const bare = <PageHeader title={t('workspaceSkills')} />;
-  const named = (title: string) => <PageHeader crumbs={[{ label: t('workspaceSkills'), to: '/skills' }]} title={title} />;
+  const named = (title: string) => <PageHeader title={title} />;
   const known = id ? rows.find((item) => item.id === id)?.display_name : undefined;
   const template = (location.state as { template?: Template } | null)?.template;
 
@@ -205,7 +205,7 @@ function SkillEditor({ client, identity, item, editable, template }: {
     <Layout
       height="fill"
       header={(
-        <PageHeader crumbs={[{ label: t('workspaceSkills'), to: '/skills' }]}
+        <PageHeader
           title={item?.display_name || (importing ? t('ws.skills.import') : t('newSkill'))}
           extra={<ScopeLabel scopes={scopes} scope={scope} />}>
           {item && (

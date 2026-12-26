@@ -111,7 +111,7 @@ function ConnectorPane({ client, identity, id, name, flow, onEdit }: {
 }) {
   const t = useText();
   const detail = useQuery({ queryKey: [...key, id], queryFn: () => client.connector(id) });
-  const header = (title: string) => <PageHeader crumbs={[{ label: t('workspaceConnectors'), to: '/connectors' }]} title={title} />;
+  const header = (title: string) => <PageHeader title={title} />;
   if (detail.isError) return <DetailFailed header={header(name || t('workspaceConnectors'))} retry={() => void detail.refetch()} />;
   if (!detail.data) return <DetailSkeleton header={header(name || t('loading'))} label={t('loading')} />;
   return <ConnectorDetail client={client} identity={identity} item={detail.data as ConnectorInfo} flow={flow} onEdit={onEdit} />;
@@ -200,7 +200,7 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
     <Layout
       height="fill"
       header={(
-        <PageHeader crumbs={[{ label: t('workspaceConnectors'), to: '/connectors' }]} title={item.name}
+        <PageHeader title={item.name}
           extra={(
             <HStack gap={3} vAlign="center">
               <ConnectionLabel connector={item} quiet />

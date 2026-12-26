@@ -39,11 +39,10 @@ export function SettingsPage({ title, text, bar, wide, children }: {
   wide?: boolean;
   children: ReactNode;
 }) {
-  const t = useText();
   return (
     <Layout
       height="fill"
-      header={<PageHeader crumbs={[{ label: t('settings'), to: '/settings' }]} title={title} />}
+      header={<PageHeader title={title} />}
       content={(
         <LayoutContent padding={6}>
           <VStack gap={6} maxWidth={wide ? 960 : 720}>

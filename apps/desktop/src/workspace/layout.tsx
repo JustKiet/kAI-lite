@@ -3,17 +3,18 @@ import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 import { EmptyState } from '@astryxdesign/core/EmptyState';
 import { Icon } from '@astryxdesign/core/Icon';
-import { Layout, LayoutContent, LayoutHeader } from '@astryxdesign/core/Layout';
+import { Layout, LayoutContent } from '@astryxdesign/core/Layout';
 import { List, ListItem } from '@astryxdesign/core/List';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
-import { Heading, Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/Stack';
+import { Text } from '@astryxdesign/core/Text';
 import { CircleAlert, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { WorkspaceIdentity } from '../platform/session';
 import type { Scope } from '../platform/workspace';
 import { scopeNames } from './parts';
 import { useText, type Text as Translate } from './text';
+import { PaneHeader, paneBodyPadding } from '../shell/Page';
 
 export interface NavRow {
   id: string;
@@ -105,21 +106,11 @@ export function ListPane({ title, count, actions, sections, selected, pending, f
     <Layout
       height="fill"
       header={(
-        <LayoutHeader hasDivider padding={3}>
-          <HStack gap={2} vAlign="center">
-            {/* If the pane is dragged narrow, the title shortens
-                and the "New …" button, key caps included, stays whole. */}
-            <StackItem size="fill">
-              <HStack gap={2} vAlign="center">
-                <Heading level={2} maxLines={1}>{title}</Heading>
-                {count != null && !pending && !failed && <Text type="supporting" color="secondary">{count}</Text>}
-              </HStack>
-            </StackItem>
-            {actions && <StackItem>{actions}</StackItem>}
-          </HStack>
-        </LayoutHeader>
+        <PaneHeader title={title} extra={count != null && !pending && !failed && <Text type="supporting" color="secondary">{count}</Text>}>
+          {actions}
+        </PaneHeader>
       )}
-      content={<LayoutContent padding={3}>{body}</LayoutContent>}
+      content={<LayoutContent padding={paneBodyPadding}>{body}</LayoutContent>}
     />
   );
 }

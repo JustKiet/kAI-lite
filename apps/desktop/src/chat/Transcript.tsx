@@ -322,7 +322,7 @@ export function ReplyTurn({ agent, data, open, current, streaming = false, statu
       {hasBody && (
         <VStack ref={body} gap={3} width="100%">
           {sections}
-          <FileCards files={loose} current={current} open={openFile} />
+          <FileCards files={loose} current={current} open={openFile} label />
           <SourceCards citations={citations} open={openSources} />
         </VStack>
       )}
