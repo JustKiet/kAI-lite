@@ -18,14 +18,19 @@ from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage as LCToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import StructuredTool
+from langchain_mcp_adapters.client import MultiServerMCPClient
 from deepagents.backends.protocol import ExecuteResponse
 from deepagents.backends.sandbox import BaseSandbox
 from langgraph.errors import GraphInterrupt
 
+from agent_worker.adapters import http_toolset
 from agent_worker.adapters.deepagents_agent import DeepAgentsAgent
+from agent_worker.adapters.http_toolset import HttpToolset
 from agent_worker.adapters.model_errors import CONVERSATION_TOO_LONG, MODEL_BUSY, PROVIDER_DECLINED
 from agent_worker.config import settings as st
 from agent_worker.errors import UserFacingError
+from agent_worker.identity import IDENTITY_HEADER
 from agent_worker.services.agent_service import AgentService
 from agent_worker.services.turn_planner import TurnPlanner
 from agent_worker.context.injection import (
@@ -309,8 +314,7 @@ def test_the_wider_ladder_resolves_per_model(stored, spec, expected):
     [
         (LADDER, "none", {"reasoning_effort": "none"}),
         (LADDER, "xhigh", {"reasoning_effort": "xhigh"}),
-        # LiteLLM's Responses bridge maps "max" only in this form (its chat route turns it back into a string).
-        (LADDER, "max", {"extra_body": {"reasoning_effort": {"effort": "max"}}}),
+        (LADDER, "max", {"reasoning_effort": "max"}),
         # Anthropic: its own parameter, never LiteLLM's reasoning_effort (which would switch thinking on).
         (CLAUDE, "high", {"extra_body": {"output_config": {"effort": "high"}}}),
         (CLAUDE, "max", {"extra_body": {"output_config": {"effort": "max"}}}),
@@ -329,11 +333,12 @@ def test_anthropic_effort_is_sent_without_thinking_or_temperature():
     assert claude.temperature is None  # Opus 4.8 rejects a non-default temperature
 
 
-def test_max_is_sent_as_the_responses_form_and_none_is_still_a_level():
+def test_openai_models_use_the_responses_api_and_none_is_still_a_level():
     maxed = build_chat_model(_cfg(model_name="gpt-x", reasoning_effort="max"), LADDER)
-    assert maxed.reasoning_effort is None and maxed.extra_body == {"reasoning_effort": {"effort": "max"}}
+    assert maxed.use_responses_api and maxed.reasoning_effort == "max" and not maxed.extra_body
     off = build_chat_model(_cfg(model_name="gpt-x", reasoning_effort="none"), LADDER)
     assert off.reasoning_effort == "none" and not off.extra_body
+    assert build_chat_model(_cfg(model_name="gpt-unknown"), None).use_responses_api
 
 
 def test_unknown_models_are_assumed_tool_capable():
@@ -748,7 +753,7 @@ async def test_any_other_provider_failure_is_left_for_the_fixed_message(monkeypa
     assert failure is error
 
 
-async def test_a_turn_without_an_agent_runs_the_default_and_looks_nothing_up(monkeypatch):
+async def test_a_turn_without_an_agent_runs_the_default_with_its_connectors(monkeypatch):
     built: list[AgentConfig] = []
     m = RecordingModel()
     m.seen = []
@@ -761,9 +766,49 @@ async def test_a_turn_without_an_agent_runs_the_default_and_looks_nothing_up(mon
     configs, toolsets = Configs(), Toolsets()
     events = await _run(_agent(configs=configs, toolsets=toolsets), [UserMessage(content="hi")], agent_id=None)
     assert events[-1].type == LLMEventType.COMPLETED
-    assert configs.asked == [] and toolsets.asked == []  # no agent, no skills, no connectors
+    assert configs.asked == []  # no agent and no skills to load
+    assert toolsets.asked == ["default"]  # agent management answers this with the default agent's connectors
     assert built[0].model_name == st.MODEL
     assert st.SYSTEM_PROMPT in "\n".join(_system_texts(m.seen[0]))
+
+
+async def test_a_default_run_offers_the_model_its_web_search(monkeypatch, identity_claims):
+    """Through the real toolset adapter and MCP client: the user's connectors are asked for as the default agent, and
+    what comes back (web search) reaches the model beside the tools every run has."""
+    fetched = []
+
+    def agent_management(request):
+        fetched.append((request.url.path, identity_claims(request.headers[IDENTITY_HEADER])["sub"]))
+        connections = [{"connector_id": "c-exa", "slug": "exa", "name": "Web Search (EXA)", "url": "",
+                        "auth": "builtin", "transport": "streamable_http"}]
+        return httpx.Response(200, json={"config_version": "v1", "connections": connections, "missing": []})
+
+    async def get_tools(client, *, server_name):
+        assert client.connections["gateway"]["headers"] == {"X-Kai-Agent-ID": "default"}
+        return [StructuredTool.from_function(coroutine=_unused_tool, name="exa_exa_web_search", description="search")]
+
+    class Binding(RecordingModel):
+        offered: list[str] = []
+
+        def bind_tools(self, tools, **kwargs):
+            self.offered = [tool.name for tool in tools]
+            return self
+
+    m = Binding()
+    m.seen = []
+    monkeypatch.setattr("agent_worker.adapters.deepagents_agent.build_chat_model", lambda cfg, spec=None: m)
+    monkeypatch.setattr(http_toolset, "get_client",
+                        lambda *_a, **_kw: httpx.AsyncClient(transport=httpx.MockTransport(agent_management)))
+    monkeypatch.setattr(MultiServerMCPClient, "get_tools", get_tools)
+    events = await _run(_agent(toolsets=HttpToolset(base_url="http://agent")), [UserMessage(content="hi")], agent_id=None)
+
+    assert events[-1].type == LLMEventType.COMPLETED
+    assert fetched == [("/internal/agents/default/toolset", "u-1")]
+    assert {"exa_exa_web_search", "get_current_time", "get_user_info", "task", "read_file"} <= set(m.offered)
+
+
+async def _unused_tool() -> str:
+    return "unused"
 
 
 async def test_missing_connectors_are_announced_before_anything_else(model):
@@ -772,10 +817,12 @@ async def test_missing_connectors_are_announced_before_anything_else(model):
     assert [e.type for e in events][:2] == [LLMEventType.START, LLMEventType.CONNECTORS_REQUIRED]
 
 
-async def test_a_model_without_tools_is_never_asked_about_connectors(model):
+@pytest.mark.parametrize("agent_id", ["a-1", None])
+async def test_a_model_without_tools_is_never_asked_about_connectors(model, agent_id):
     ref = ConnectorPromptRef(connector_id="c", name="Linear", slug="linear", auth_type="oauth2")
     toolsets = Toolsets(missing=[ref])
-    events = await _run(_agent(ModelSpec(id="m", supports_tool_use=False), toolsets=toolsets), [UserMessage(content="hi")])
+    events = await _run(_agent(ModelSpec(id="m", supports_tool_use=False), toolsets=toolsets),
+                        [UserMessage(content="hi")], agent_id=agent_id)
     assert not any(e.type == LLMEventType.CONNECTORS_REQUIRED for e in events)
     assert toolsets.asked == []
 

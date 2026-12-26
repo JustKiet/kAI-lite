@@ -18,12 +18,20 @@ from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsum
 from agent_worker.adapters.redis_run_claims import RedisRunClaims
 from agent_worker.adapters.redis_stream_events import RedisStreamEventPublisher
 from agent_worker.config import settings as st
-from agent_worker.ports.sandbox import DisabledSandboxProvider
+from agent_worker.ports.sandbox import DisabledSandboxProvider, SandboxProvider
+from agent_worker.ports.agent_config import AgentConfigPort
+from agent_worker.ports.agent import AgentPort
+from agent_worker.ports.user_context import UserContextPort
+from agent_worker.ports.toolset import ToolsetPort
+from agent_worker.ports.model_catalog import ModelCatalogPort
+from agent_worker.ports.conversation_sandbox import ConversationSandboxPort
+from agent_worker.ports.knowledge import KnowledgePort
 from agent_worker.services.agent_service import AgentService
+from agent_worker.services.turn_planner import TurnPlanner
 from agent_worker.worker import AgentWorker
 
 
-def _agent_config_provider() -> providers.Provider:
+def _agent_config_provider() -> providers.Provider[AgentConfigPort]:
     if st.USE_MOCK_AGENT_CONFIG:
         return providers.Singleton(MockAgentConfig)
     return providers.Singleton(HttpAgentConfig)
@@ -33,7 +41,7 @@ def sandbox_enabled() -> bool:
     return st.USE_SANDBOX and bool(st.DAYTONA_API_KEY)
 
 
-def _sandbox_provider() -> providers.Provider:
+def _sandbox_provider() -> providers.Provider[SandboxProvider]:
     if not sandbox_enabled():
         return providers.Singleton(DisabledSandboxProvider)
     # Imported lazily: the Daytona SDK is the optional `sandbox` extra.
@@ -57,7 +65,7 @@ def _sandbox_provider() -> providers.Provider:
     )
 
 
-def _agent_provider() -> providers.Provider:
+def _agent_provider() -> providers.Provider[AgentPort]:
     if st.USE_MOCK_AGENT:
         return providers.Singleton(EchoAgent)
     # Imported lazily so a mock run never needs deepagents/langchain-openai.
@@ -67,19 +75,17 @@ def _agent_provider() -> providers.Provider:
 
 
 def _planner_provider(
-    agent_config: providers.Provider,
-    user_context: providers.Provider,
-    toolset: providers.Provider,
-    model_catalog: providers.Provider,
-    sandbox_provider: providers.Provider,
-    conversation_sandbox: providers.Provider,
-    knowledge: providers.Provider,
-) -> providers.Provider:
+    agent_config: providers.Provider[AgentConfigPort],
+    user_context: providers.Provider[UserContextPort],
+    toolset: providers.Provider[ToolsetPort],
+    model_catalog: providers.Provider[ModelCatalogPort],
+    sandbox_provider: providers.Provider[SandboxProvider],
+    conversation_sandbox: providers.Provider[ConversationSandboxPort],
+    knowledge: providers.Provider[KnowledgePort],
+) -> providers.Provider[None | TurnPlanner]:
     if st.USE_MOCK_AGENT:
         # The echo agent needs nothing looked up: a mock run makes no calls.
         return providers.Object(None)
-    # Imported lazily: the sandbox backend it plans with needs deepagents.
-    from agent_worker.services.turn_planner import TurnPlanner
 
     return providers.Singleton(
         TurnPlanner,
@@ -101,17 +107,33 @@ class Container(containers.DeclarativeContainer):
     user_context = providers.Singleton(HttpUserContext)
     # The agent's MCP connectors, resolved per user by agent-service.
     toolset = providers.Singleton(HttpToolset)
-    model_catalog = providers.Singleton(HttpModelCatalog, ttl_seconds=st.MODEL_CATALOG_TTL_SECONDS)
+    model_catalog = providers.Singleton(
+        HttpModelCatalog, ttl_seconds=st.MODEL_CATALOG_TTL_SECONDS
+    )
     sandbox_provider = _sandbox_provider()
     conversation_sandbox = providers.Singleton(HttpConversationSandbox)
-    knowledge = providers.Singleton(HttpKnowledge) if st.KNOWLEDGE_SERVICE_URL else providers.Object(None)
+    knowledge = (
+        providers.Singleton(HttpKnowledge)
+        if st.KNOWLEDGE_SERVICE_URL
+        else providers.Object(None)
+    )
     planner = _planner_provider(
-        agent_config, user_context, toolset, model_catalog, sandbox_provider, conversation_sandbox, knowledge
+        agent_config,
+        user_context,
+        toolset,
+        model_catalog,
+        sandbox_provider,
+        conversation_sandbox,
+        knowledge,
     )
     agent = _agent_provider()
     # Only a worker that can reach the sandbox runtime consumes cleanups.
     sandbox_cleanup = (
-        providers.Singleton(SandboxCleanupConsumer, provider=sandbox_provider, queue_name=st.SANDBOX_CLEANUP_QUEUE)
+        providers.Singleton(
+            SandboxCleanupConsumer,
+            provider=sandbox_provider,
+            queue_name=st.SANDBOX_CLEANUP_QUEUE,
+        )
         if sandbox_enabled() and st.SANDBOX_CLEANUP_QUEUE
         else providers.Object(None)
     )
@@ -126,7 +148,9 @@ class Container(containers.DeclarativeContainer):
     events = providers.Singleton(
         RedisEventPublisher if st.USE_PUBSUB_EVENTS else RedisStreamEventPublisher
     )
-    broker = providers.Singleton(Broker, st.NATS_URL, st.NATS_USER, st.NATS_PASSWORD, "worker")
+    broker = providers.Singleton(
+        Broker, st.NATS_URL, st.NATS_USER, st.NATS_PASSWORD, "worker"
+    )
     checkpoints = providers.Singleton(JetStreamCheckpointPublisher, broker=broker)
     claims = providers.Singleton(RedisRunClaims)
     cancellations = providers.Singleton(RedisCancellationListener)

@@ -40,7 +40,7 @@ from agent_worker.prompting import build_system_prompt
 from agent_worker.sandbox.conversation_files import ConversationFilesLoader
 from agent_worker.sandbox.lazy import LazySandbox
 from agent_worker.skills_loader import SkillSandboxLoader
-from agent_worker.turn_plan import TurnPlan, default_config
+from agent_worker.turn_plan import DEFAULT_AGENT_ID, TurnPlan, default_config
 from agent_worker.types import AgentConfig, Message, RunContext
 
 logger = logging.getLogger(__name__)
@@ -105,10 +105,10 @@ class TurnPlanner:
         toolset = None
         user_context = None
         if tools_enabled:
-            if run.agent_id:
-                # Resolved for THIS user: on a shared agent each member's
-                # calls use their own credentials.
-                toolset = await self._toolset_port.fetch(run.agent_id, run.user_id)
+            # Resolved for THIS user: on a shared agent each member's calls use
+            # their own credentials. A run naming no agent gets the default
+            # agent's connectors, which agent management decides (web search).
+            toolset = await self._toolset_port.fetch(run.agent_id or DEFAULT_AGENT_ID, run.user_id)
             # Tools read the user's consented facts (time zone, location).
             user_context = await self._user_context_port.fetch(run.user_id)
 

@@ -173,13 +173,62 @@ type connectorPrompt struct {
 	ToolCount int    `json:"tool_count"`
 }
 
+// defaultAgentID names the agent a run without one answers as. Stored agents
+// have generated UUIDs, so none can take the name. The worker sends it too.
+const defaultAgentID = "default"
+
+// defaultAgentBuiltins are the only built-in connectors the default agent uses,
+// by key: web search. It has no documents or calendar tools, because a run that
+// can read private documents or the calendar should not also be able to send
+// queries to a third-party search service: an instruction planted in what it
+// reads could carry the data out. To give the default agent another built-in,
+// add its key here.
+var defaultAgentBuiltins = []string{"exa"}
+
+// toolsetLinks is what an agent may use: its attached connectors, or, for the
+// default agent, the built-in connectors in defaultAgentBuiltins.
+func (s *Service) toolsetLinks(ctx context.Context, id string, p auth.PrincipalRecord) ([]connectorLink, error) {
+	if id == defaultAgentID {
+		return s.builtinLinks(ctx, p)
+	}
+	a, err := agent.Require(ctx, s.db, id, p, false)
+	if err != nil {
+		return nil, err
+	}
+	return connectorLinks(ctx, s.db, a.ID)
+}
+
+// builtinLinks is what an agent holding the defaultAgentBuiltins, with all of
+// their tools, would give p, limited to those the gateway offers. Like the
+// connector list, it creates p's built-in rows on first use. If the gateway
+// cannot say what it offers, p's existing rows for those keys stand: the gateway
+// serves no tool it does not host.
+func (s *Service) builtinLinks(ctx context.Context, p auth.PrincipalRecord) ([]connectorLink, error) {
+	catalog, catalogErr := s.cfg.Connectors.Gateway.builtins(ctx, p.UserID)
+	if catalogErr == nil {
+		if err := s.ensureBuiltins(ctx, p, catalog); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := s.db.MCPConnector.Query().
+		Where(mcpconnector.OwnerUserIDEQ(p.UserID), mcpconnector.IsBuiltinEQ(true),
+			mcpconnector.BuiltinKeyIn(defaultAgentBuiltins...)).
+		Order(ent.Asc(mcpconnector.FieldSlug), ent.Asc(mcpconnector.FieldID)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	links := make([]connectorLink, 0, len(rows))
+	for _, row := range rows {
+		if _, offered := catalog[common.Value(row.BuiltinKey)]; offered || catalogErr != nil {
+			links = append(links, connectorLink{Connector: connectorFromRow(row), CreatedAt: row.CreatedAt})
+		}
+	}
+	return links, nil
+}
+
 func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
-	a, err := agent.Require(ctx, s.db, r.PathValue("agent_id"), p, false)
-	if err != nil {
-		return err
-	}
-	links, err := connectorLinks(ctx, s.db, a.ID)
+	links, err := s.toolsetLinks(ctx, r.PathValue("agent_id"), p)
 	if err != nil {
 		return err
 	}

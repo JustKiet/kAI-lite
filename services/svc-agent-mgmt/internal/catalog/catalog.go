@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -156,13 +157,36 @@ func (c *Catalog) refresh(ctx context.Context, client *http.Client, endpoint, ke
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("model catalog HTTP status %d", res.StatusCode)
 	}
+	return c.load(res.Body)
+}
+
+// LoadFile reads a catalog in the shape of LiteLLM's /v1/model/info response,
+// for providers such as OpenAI that do not serve curated model metadata.
+func (c *Catalog) LoadFile(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if err := c.load(file); err != nil {
+		return err
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.models) == 0 {
+		return fmt.Errorf("%s has no curated models", path)
+	}
+	return nil
+}
+
+func (c *Catalog) load(body io.Reader) error {
 	var payload struct {
 		Data []struct {
 			Name string                     `json:"model_name"`
 			Info map[string]json.RawMessage `json:"model_info"`
 		} `json:"data"`
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(body, 8<<20)).Decode(&payload); err != nil {
 		return err
 	}
 	models := []Model{}
