@@ -1,0 +1,7 @@
+/*
+ * Cascade layer order. main.tsx imports this file first, so the order is fixed before any other stylesheet loads.
+ *
+ * Astryx registers `reset, astryx-base, astryx-theme` itself. `app` sits below all three and holds the few rules for
+ * the whole page that Astryx has no prop or token for (src/theme/app.css), so they can never override a component.
+ */
+@layer app, reset, astryx-base, astryx-theme;
