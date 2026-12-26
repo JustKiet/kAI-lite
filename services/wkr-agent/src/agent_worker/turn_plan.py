@@ -25,10 +25,16 @@ if TYPE_CHECKING:
     from agent_worker.sandbox.lazy import LazySandbox
 
 
+DEFAULT_AGENT_ID = "default"
+"""The agent a run that names none answers as. Agent management and the gateway
+resolve its connectors (web search only) under this id; stored agents have
+UUIDs, so none can take it."""
+
+
 def default_config(run: RunContext) -> AgentConfig:
     """The static agent a run that names none answers with (env settings)."""
     return AgentConfig(
-        id=run.agent_id or "default",
+        id=run.agent_id or DEFAULT_AGENT_ID,
         user_id=run.user_id,
         name="default",
         system_prompt=st.SYSTEM_PROMPT,
@@ -50,7 +56,8 @@ class TurnPlan:
     injected: tuple[InjectedContext, ...] = ()
     """This turn's documents, page and /skill context, for the model only."""
     toolset: Toolset | None = None
-    """The agent's connectors for this user; None when there is no agent or no tools."""
+    """The agent's connectors for this user (the default agent's when the run names none);
+    None without tools."""
     sandbox: LazySandbox | None = None
     """The conversation's sandbox; it starts on first use unless skills or uploads opened it."""
     skills_dir: str | None = None

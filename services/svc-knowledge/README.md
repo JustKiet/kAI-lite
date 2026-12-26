@@ -11,8 +11,8 @@ Set up [Identity and Authelia](../../docs/identity.md) first and fill in the
 Agent, Conversation, and Chat settings from the repository's
 [environment example](../../.env.example). Set `KNOWLEDGE_DB_PASSWORD` to a
 fresh value and configure the [MCP gateway](../../docs/mcp-gateway.md) signing
-key. Point `LITELLM_BASE_URL` and `LITELLM_API_KEY` at your
-OpenAI-compatible gateway and make its embedding and summary routes available.
+key. Set `OPENAI_API_KEY` in `.env`: Compose points `LITELLM_BASE_URL` at
+`https://api.openai.com/v1` and embeds with `text-embedding-3-small`.
 
 ```sh
 docker compose -f compose.yaml -f compose.agent.yaml -f compose.conversation.yaml \

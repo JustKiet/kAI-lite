@@ -23,7 +23,8 @@ The Compose overlay creates a dedicated `agent` database and role on the identit
 | `S3_PORT` | Published S3 port, default `8333`. Existing `SEAWEEDFS_PORT` settings are accepted as a fallback. |
 | `S3_PUBLIC_ENDPOINT` | Browser-reachable URL used to sign upload and file-download URLs. Compose defaults to `http://localhost:8333`. |
 | `S3_WORKER_ENDPOINT` | URL used to sign bundle downloads for signed worker requests. Set it to a hostname reachable from the worker's execution environment. Compose defaults to `http://object-storage:8333`. The old `seaweedfs` hostname still resolves on the Compose network. |
-| `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY` | Optional curated catalog loaded from LiteLLM's `/v1/model/info`. The service keeps the last successful catalog if refresh fails and accepts explicit model IDs while the catalog is empty. |
+| `MODEL_CATALOG_FILE` | Curated model catalog read at startup, in the shape of LiteLLM's `/v1/model/info` response. Compose mounts [infra/models/openai.json](../infra/models/openai.json). |
+| `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY` | Without `MODEL_CATALOG_FILE`, the catalog is refreshed from a LiteLLM gateway's `/v1/model/info`. The service keeps the last successful catalog if refresh fails and accepts explicit model IDs while the catalog is empty. |
 | `PUBLIC_BASE_URL` | Browser-facing URL of the Agent Service or gateway. OAuth providers return to `/mcp-connectors/oauth/callback`. An HTTPS base enables the OAuth client metadata document. |
 | `OAUTH_RETURN_ORIGINS`, `CORS_ALLOW_ORIGINS` | Comma-separated OAuth redirect and API CORS origins. Defaults are `http://localhost:1420,tauri://localhost,http://tauri.localhost`. |
 | `MCP_INTERNAL_HOST_ALLOWLIST` | Comma-separated hostnames trusted for private network connections and plain HTTP. External connector registration, probe, and OAuth discovery use the outbound URL policy. |
@@ -35,6 +36,16 @@ The [MCP gateway](mcp-gateway.md) supplies the built-in tool catalog and handles
 
 Agent and skill visibility is fixed at creation. The management lists include hidden resources the caller may edit. The default lists follow workspace membership. A skill or connector linked by an agent manager is available through that agent to authorized runners. Connector credentials stay with the user who supplied them. If a connector's URL, authentication type, or credential header changes, users reconnect to the new configuration.
 
+## Default agent
+
+A run that names no agent is the default kAI agent. Its only connector is web search, the `exa` built-in, resolved for the acting user as for an agent with it attached. The gateway offers `exa` only when `EXA_API_KEY` is set, so without the key the default agent has no connector tools. Search queries are sent to EXA. Connectors that users add are not part of it. Models without tool support get no tools.
+
+The default agent has no Documents or Calendar tools. A run that can read private documents or the calendar should not also be able to send queries to a third-party search service, because an instruction planted in what it reads could carry the data out (prompt injection). This limits what the model can fetch by itself, not what reaches it. An @-mentioned or attached document, the page the user is on and earlier tool results in the conversation are still part of a default run, which can search.
+
+To give the default agent another built-in, add its key to `defaultAgentBuiltins` in `services/svc-agent-mgmt/internal/mcpconnector/toolset.go`.
+
+The worker asks for the default agent under the agent ID `default`. Stored agent IDs are UUIDs, so no stored agent or public agent route answers to that name, and no credential is issued for it. The first resolution creates the user's built-in connector rows, as listing connectors does. If the gateway's catalog cannot be read, the user's existing `exa` row is still used. The gateway serves no tool it does not host.
+
 ## HTTP API
 
 | Routes | Behavior |
@@ -44,7 +55,7 @@ Agent and skill visibility is fixed at creation. The management lists include hi
 | `/skills/upload-url`, `/skills/confirm-upload` | Request a 30-minute presigned ZIP PUT, upload to S3, then confirm. ZIP validation checks paths, file types, sizes, and the root `SKILL.md` before making the skill available. |
 | `/agents/{id}/skills`, `/agents/{id}/skills/{skill_id}`, `/agents/{id}/skills/bundle` | Manage skill attachments and resolve the files for a run. |
 | `/mcp-connectors`, `/agents/{id}/connectors` | Manage definitions, probe or test servers, attach connectors with a tool allowlist, and connect with a static header or OAuth. |
-| `/internal/agents/{id}/toolset` | Resolve connector metadata and connection prompts for a worker turn. Requires a signed platform identity with an acting user. |
+| `/internal/agents/{id}/toolset` | Resolve connector metadata and connection prompts for a worker turn. `{id}` is an agent ID or `default`. Requires a signed platform identity with an acting user. |
 | `/internal/mcp-gateway/agents/{id}/toolset`, `/internal/mcp-gateway/agents/{id}/connectors/{id}/credential` | Resolve upstream MCP connections and issue a connector credential to the gateway. Requires a gateway signature with an acting user. |
 | `/models`, `/health` | Retrieve the model catalog and check service liveness. |
 
@@ -74,7 +85,7 @@ The service keeps one deployable HTTP API while separating its domain code into 
 | `internal/agent` | Agent CRUD, visibility, and duplication |
 | `internal/skill` | Skill CRUD, upload/import, files, and agent-skill links |
 | `internal/mcpconnector` | Connector CRUD, credentials, OAuth, probing, agent links, and worker toolsets |
-| `internal/catalog` | LiteLLM model catalog |
+| `internal/catalog` | Curated model catalog from a file or LiteLLM |
 | `internal/app` | Dependency wiring and route composition |
 | `internal/platform` | Shared HTTP/auth handling, access rules, PostgreSQL setup, and common utilities |
 

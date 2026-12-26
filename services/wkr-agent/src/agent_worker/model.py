@@ -1,9 +1,11 @@
 """Build the chat model from an AgentConfig and its catalog entry.
 
 Ported from agensus `agents/utils.py` (`build_chat_model`,
-`_resolve_reasoning_effort`). Everything routes through the LiteLLM gateway as
-an OpenAI-compatible endpoint; the catalog entry gates what is sent, because a
-provider rejects parameters its model does not take:
+`_resolve_reasoning_effort`). OpenAI models go over the Responses API, which
+OpenAI requires for tool calls on its reasoning models; the endpoint is
+`LITELLM_BASE_URL` (OpenAI itself, or any gateway that serves /v1/responses).
+The catalog entry gates what is sent, because a provider rejects parameters its
+model does not take:
 
 * temperature is dropped for models that reject it (most reasoning models);
 * reasoning_effort is sent only to models that declare it, and only at a level
@@ -32,10 +34,8 @@ def resolve_reasoning_effort(agent_config: AgentConfig, spec: ModelSpec | None) 
 def reasoning_kwargs(spec: ModelSpec | None, effort: str | None) -> dict[str, Any]:
     """The chat-model arguments that carry `effort` to the provider, or none.
 
-    * OpenAI: `reasoning_effort`. Except "max": LiteLLM's Responses bridge (which
-      the GPT-6 models go over, so that tools work) maps "max" only when it is
-      given as {"effort": "max"}, and its chat route turns that back into the
-      plain string, so "max" is always sent that way.
+    * OpenAI: `reasoning_effort`, which LangChain sends as the Responses API's
+      `reasoning.effort`.
     * Anthropic: `output_config.effort` (low, medium, high, xhigh, max) on its
       own, never LiteLLM's `reasoning_effort` translation, which always adds
       `thinking`. Whether the model thinks is Anthropic's per-model default (off
@@ -46,8 +46,6 @@ def reasoning_kwargs(spec: ModelSpec | None, effort: str | None) -> dict[str, An
         return {}
     if spec is not None and spec.provider == "anthropic":
         return {"extra_body": {"output_config": {"effort": effort}}}
-    if effort == "max":
-        return {"extra_body": {"reasoning_effort": {"effort": effort}}}
     return {"reasoning_effort": effort}
 
 
@@ -64,6 +62,7 @@ def build_chat_model(agent_config: AgentConfig, spec: ModelSpec | None = None) -
         "model_provider": "openai",
         "base_url": st.LITELLM_BASE_URL,
         "api_key": st.LITELLM_API_KEY,
+        "use_responses_api": True,
     }
     if agent_config.temperature is not None and (spec is None or spec.supports_temperature):
         kwargs["temperature"] = agent_config.temperature
@@ -75,5 +74,6 @@ def build_chat_model(agent_config: AgentConfig, spec: ModelSpec | None = None) -
         from agent_worker.anthropic_chat import AnthropicThinkingChatOpenAI
 
         kwargs.pop("model_provider")
+        kwargs.pop("use_responses_api")
         return AnthropicThinkingChatOpenAI(**kwargs)
     return init_chat_model(**kwargs)

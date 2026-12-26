@@ -50,9 +50,7 @@ services:
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
       SKILL_UPLOAD_BYTES_LIMIT: ${SKILL_UPLOAD_BYTES_LIMIT:-52428800}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-}
-      MODEL_CATALOG_REFRESH_SECONDS: ${MODEL_CATALOG_REFRESH_SECONDS:-300}
+      MODEL_CATALOG_FILE: /etc/kai/models.json
       MODEL_CATALOG_FALLBACK_DEFAULT_ID: ${MODEL_CATALOG_FALLBACK_DEFAULT_ID:-gpt-4o-mini}
       MCP_ENCRYPTION_KEY: ${MCP_ENCRYPTION_KEY:?Set MCP_ENCRYPTION_KEY}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:${AGENT_PORT:-8002}}
@@ -70,6 +68,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - ./infra/models/openai.json:/etc/kai/models.json:ro
 
 volumes:
   object-storage-data:
