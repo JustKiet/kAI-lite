@@ -82,8 +82,10 @@ def test_constitution_comes_first_and_the_agent_prompt_appears_once():
     assert prompt.index("END OF CONSTITUTION") < prompt.index("Always answer in French.")
 
 
-def test_artifact_rules_only_when_there_is_a_sandbox():
-    assert "display_media" not in build_system_prompt(None, has_sandbox=False)
+def test_file_rules_name_display_media_only_with_a_sandbox_and_the_outputs_folder_always():
+    without = build_system_prompt(None, has_sandbox=False)
+    assert "display_media" not in without and "`execute`" not in without
+    assert "`/workspace/outputs/<name>`" in without and "no code execution" in without
     with_sandbox = build_system_prompt(None, has_sandbox=True)
     assert with_sandbox.count("display_media(path=") == 1
     assert "/workspace/outputs/" in with_sandbox
@@ -948,3 +950,38 @@ async def test_a_sync_call_from_a_worker_thread_resolves_through_the_loop():
 
 async def _no_skills(self, bundle, backend):
     return []
+
+
+# ── files written without a sandbox ──────────────────────────────────────
+
+
+async def test_without_a_sandbox_a_file_written_to_the_outputs_folder_becomes_an_artifact(monkeypatch):
+    """No sandbox: `write_file` lands in the run's own state, and a file under the outputs folder is uploaded and
+    streamed as an ARTIFACT after its tool result. A file written elsewhere is not."""
+    page = "<!doctype html><title>Weather</title><h1>Hanoi 19°C</h1>"
+    m = ScriptedModel(
+        script=[
+            AIMessage(content="", tool_calls=[
+                {"name": "write_file", "args": {"file_path": "/workspace/outputs/weather-report.html", "content": page}, "id": "w-1"},
+                {"name": "write_file", "args": {"file_path": "/workspace/scratch.txt", "content": "notes"}, "id": "w-2"},
+            ]),
+            AIMessage(content="Here is your report."),
+        ]
+    )
+    m.seen = []
+    monkeypatch.setattr("agent_worker.adapters.deepagents_agent.build_chat_model", lambda cfg, spec=None: m)
+    uploaded = []
+
+    async def upload(self, data, user_id, filename, content_type=None):
+        uploaded.append((data, user_id, filename, content_type))
+        return {"blob_id": "b-1", "name": filename, "mime": content_type, "size": len(data), "kind": "file", "url": "https://store/b-1"}
+
+    monkeypatch.setattr("agent_worker.artifacts.ArtifactUploader.upload", upload)
+    events = await _run(_agent(), [UserMessage(content="make me a weather report page")])
+
+    assert events[-1].type == LLMEventType.COMPLETED
+    assert uploaded == [(page.encode(), "u-1", "weather-report.html", "text/html")]
+    [artifact] = [e for e in events if e.type == LLMEventType.ARTIFACT]
+    assert artifact.tool_call_id == "w-1" and [a.name for a in artifact.artifacts] == ["weather-report.html"]
+    # The model was told where files for the user go.
+    assert "`/workspace/outputs/<name>`" in "\n".join(_system_texts(m.seen[0]))

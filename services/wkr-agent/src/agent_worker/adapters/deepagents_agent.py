@@ -3,8 +3,9 @@
 Runs one turn from its `TurnPlan` (services/turn_planner.py), which has
 already settled the agent, model, sandbox, skills, prompt and injected
 context. Here the plan becomes an agent: the built-in and connector tools,
-`display_media` and the write-surfacing middleware when there is a sandbox (so
-produced files become ARTIFACT events), and the injected context placed just
+the write-surfacing middleware (so files written under the outputs folder
+become ARTIFACT events; with a sandbox `display_media` too), and the injected
+context placed just
 before the user's message. A model without tool support runs as a plain chat
 loop instead (no deepagents, whose built-in tools it could not bind).
 
@@ -248,6 +249,7 @@ class DeepAgentsAgent(AgentPort):
 
     async def _agent_loop(self, model: Any, plan: TurnPlan) -> AsyncGenerator[LLMEvent, None]:
         from deepagents import create_deep_agent
+        from deepagents.backends.state import StateBackend
         from langchain_core.messages import AIMessage
 
         run = plan.run
@@ -266,11 +268,15 @@ class DeepAgentsAgent(AgentPort):
         # ignores (it only surfaces successful writes) and the image rewrite
         # passes through untouched.
         middleware: list[Any] = [ImageToolMiddleware()]
-        backend = plan.sandbox
-        if backend is not None:
-            # Shared sha256 → ref cache, so a file both written and passed to
-            # display_media is uploaded once.
-            cache: dict[str, dict[str, Any]] = {}
+        # Without a sandbox, files live in the run's own state (DeepAgents'
+        # StateBackend): `write_file` still works, nothing can be executed,
+        # and what is written under the outputs folder is surfaced the same
+        # way, so a turn can hand the user a report or a page.
+        backend = plan.sandbox if plan.sandbox is not None else StateBackend()
+        # Shared sha256 → ref cache, so a file both written and passed to
+        # display_media is uploaded once.
+        cache: dict[str, dict[str, Any]] = {}
+        if plan.sandbox is not None:
             tools.append(
                 build_display_media_tool(
                     backend=backend,
@@ -281,17 +287,17 @@ class DeepAgentsAgent(AgentPort):
                     content_cache=cache,
                 )
             )
-            middleware.append(
-                WriteAutoSurfaceMiddleware(
-                    backend=backend,
-                    uploader=self._uploader,
-                    user_id=run.user_id,
-                    max_bytes=st.CONVERSATION_UPLOAD_BYTES_LIMIT,
-                    workspace_prefix=st.ARTIFACT_WORKSPACE_PREFIX,
-                    outputs_prefix=st.ARTIFACT_OUTPUTS_PREFIX,
-                    content_cache=cache,
-                )
+        middleware.append(
+            WriteAutoSurfaceMiddleware(
+                backend=backend,
+                uploader=self._uploader,
+                user_id=run.user_id,
+                max_bytes=st.CONVERSATION_UPLOAD_BYTES_LIMIT,
+                workspace_prefix=st.ARTIFACT_WORKSPACE_PREFIX,
+                outputs_prefix=st.ARTIFACT_OUTPUTS_PREFIX,
+                content_cache=cache,
             )
+        )
         middleware.append(AgentToolExceptionMiddleware())
 
         kwargs: dict[str, Any] = {
@@ -301,9 +307,8 @@ class DeepAgentsAgent(AgentPort):
             "middleware": middleware,
             # Tools read the user's consented facts (time zone, location).
             "context_schema": UserContext,
+            "backend": backend,
         }
-        if backend is not None:
-            kwargs["backend"] = backend
         if plan.skills_dir:
             kwargs["skills"] = [plan.skills_dir]
         agent = create_deep_agent(**kwargs)
