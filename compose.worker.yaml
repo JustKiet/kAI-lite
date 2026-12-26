@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: services/wkr-agent/Dockerfile
+      args:
+        INSTALL_SANDBOX: ${USE_SANDBOX:-false}
     restart: unless-stopped
     stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-45s}
     depends_on:
@@ -31,7 +33,7 @@ services:
       LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
       CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
       SANDBOX_CLEANUP_QUEUE: ${SANDBOX_CLEANUP_QUEUE:-sandbox_cleanup_queue}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:?Run make env to set REDIS_PASSWORD}@redis:6379/0}
       EVENT_CHANNEL_PREFIX: ${EVENT_CHANNEL_PREFIX:-llm:events:}
       EVENT_STREAM_MAXLEN: ${EVENT_STREAM_MAXLEN:-50000}
       EVENT_STREAM_TTL_SECONDS: ${EVENT_STREAM_TTL_SECONDS:-3600}
@@ -39,8 +41,8 @@ services:
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-8}
       WORKER_DRAIN_SECONDS: ${WORKER_DRAIN_SECONDS:-30}
       RUN_TIME_LIMIT_SECONDS: ${RUN_TIME_LIMIT_SECONDS:-1800}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://host.docker.internal:4000}
-      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-}}
+      LITELLM_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      LITELLM_API_KEY: ${OPENAI_API_KEY:-}
       MODEL: ${WORKER_MODEL:-gpt-4o-mini}
       USE_MOCK_AGENT: ${USE_MOCK_AGENT:-false}
       USE_SANDBOX: ${USE_SANDBOX:-false}

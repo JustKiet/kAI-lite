@@ -19,6 +19,7 @@ coverage.xml
 !.env.example
 local.settings.json
 /infra/identity/authelia/local/
+/.local/
 # Node
 node_modules/
 apps/*/dist/
