@@ -186,6 +186,27 @@ def _artifacts_section() -> str:
     )
 
 
+def _written_files_section() -> str:
+    """Without a sandbox nothing runs, but `write_file` still lands in the
+    run's own file store and files under the outputs folder are surfaced."""
+    outputs = st.ARTIFACT_OUTPUTS_PREFIX
+    return (
+        "## Producing files for the user\n"
+        f"Files you write with `write_file` / `edit_file` under `{outputs}<name>` "
+        "become user-visible chat artifacts: a card under your reply that opens a "
+        "preview beside the chat (HTML pages render, Markdown, CSV, JSON and code "
+        "are shown as such). Files outside that folder are never shown.\n"
+        "When the user asks for a report, page, document, table or any file, write "
+        f"it to `{outputs}` with a descriptive name and the right extension (for "
+        "example `weather-report.html`), then refer to it briefly in your reply "
+        "instead of pasting its whole content. Write complete, self-contained "
+        "files: an HTML page keeps its styles in a `<style>` block, with no scripts "
+        "and nothing loaded from other sites (the preview blocks both).\n"
+        "There is no code execution here, so only text files can be produced. "
+        f"Don't put scratch or intermediate files under `{outputs}`."
+    )
+
+
 def build_system_prompt(
     agent_prompt: str | None,
     *,
@@ -202,6 +223,5 @@ def build_system_prompt(
         )
     if has_sandbox and uploaded_files:
         parts.append(_files_section(uploaded_files))
-    if has_sandbox:
-        parts.append(_artifacts_section())
+    parts.append(_artifacts_section() if has_sandbox else _written_files_section())
     return "\n\n".join(parts)

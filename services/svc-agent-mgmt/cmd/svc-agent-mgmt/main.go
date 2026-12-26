@@ -106,12 +106,18 @@ func run(logger *slog.Logger) error {
 	}
 
 	modelCatalog := catalog.NewCatalog(env("MODEL_CATALOG_FALLBACK_DEFAULT_ID", "gpt-4o-mini"))
+	if path := os.Getenv("MODEL_CATALOG_FILE"); path != "" {
+		if err := modelCatalog.LoadFile(path); err != nil {
+			return fmt.Errorf("MODEL_CATALOG_FILE: %w", err)
+		}
+	} else {
+		go modelCatalog.Run(stop, os.Getenv("LITELLM_BASE_URL"), os.Getenv("LITELLM_MASTER_KEY"), time.Duration(refresh)*time.Second, logger)
+	}
 	service := app.New(db, app.Config{
 		Auth:    auth.Authenticator{Tokens: tokens, Identity: signer, Resolver: resolver},
 		Storage: storage, Catalog: modelCatalog, Connectors: connectors, UploadLimit: uploadLimit,
 		Origins: origins,
 	}, logger)
-	go modelCatalog.Run(stop, os.Getenv("LITELLM_BASE_URL"), os.Getenv("LITELLM_MASTER_KEY"), time.Duration(refresh)*time.Second, logger)
 	go service.RunBlobCleanup(stop)
 	server := &http.Server{
 		Addr: env("AGENT_ADDR", ":8002"), Handler: service.Handler(),

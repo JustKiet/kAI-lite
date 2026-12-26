@@ -55,9 +55,9 @@ services:
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Set S3_ACCESS_KEY}
       S3_SECRET_KEY: ${S3_SECRET_KEY:?Set S3_SECRET_KEY}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-http://host.docker.internal:4000}
-      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-sk-placeholder}}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-voyage-3-large}
+      LITELLM_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      LITELLM_API_KEY: ${OPENAI_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       EMBEDDING_INPUT_TYPE: ${EMBEDDING_INPUT_TYPE:-}
       SUMMARY_ENABLED: ${SUMMARY_ENABLED:-true}
       SUMMARY_MODEL: ${SUMMARY_MODEL:-gpt-4o-mini}

@@ -3,15 +3,18 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv
 WORKDIR /repo/services/wkr-agent
+ARG INSTALL_SANDBOX=true
 
 COPY libs/platform-queue/python /repo/libs/platform-queue/python
 COPY services/wkr-agent/pyproject.toml services/wkr-agent/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra sandbox --no-install-project
+    set --; if [ "$INSTALL_SANDBOX" = true ]; then set -- --extra sandbox; fi; \
+    uv sync --locked --no-dev "$@" --no-install-project
 COPY services/wkr-agent/README.md ./
 COPY services/wkr-agent/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra sandbox --no-editable
+    set --; if [ "$INSTALL_SANDBOX" = true ]; then set -- --extra sandbox; fi; \
+    uv sync --locked --no-dev "$@" --no-editable
 
 ENV TIKTOKEN_CACHE_DIR=/app/.tiktoken
 RUN /app/.venv/bin/python -c "import tiktoken; tiktoken.get_encoding('o200k_base')"

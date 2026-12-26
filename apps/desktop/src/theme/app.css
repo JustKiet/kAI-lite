@@ -1,0 +1,34 @@
+/*
+ * Page-level rules Astryx has no component, prop or token for. Lowest layer (see layers.css): Astryx always wins.
+ */
+@layer app {
+  /* The app fills the window and scrolls inside its panes, never as a whole page. */
+  html,
+  body,
+  #root {
+    margin: 0;
+    height: 100%;
+  }
+
+  html {
+    background: var(--color-background-body);
+  }
+
+  body {
+    overflow: hidden;
+  }
+
+  /*
+   * Settings › Appearance › Motion "Always reduce": the operating system's reduce-motion setting, switched on in the app
+   * by <html data-motion="reduce"> (shell/preferences.ts). Astryx follows only the OS media query, so this stops every
+   * transition and animation the same way. `!important` in the lowest layer outranks every layer above it.
+   */
+  :root[data-motion='reduce'] *,
+  :root[data-motion='reduce'] *::before,
+  :root[data-motion='reduce'] *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

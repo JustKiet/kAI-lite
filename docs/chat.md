@@ -21,10 +21,10 @@ Route `/chat/*` through the desktop gateway to Chat. Forward the client's Authel
 | `CHAT_PORT`, `CHAT_ADDR` | Compose exposes loopback port `8000`. A host-run binary binds to `CHAT_ADDR` or `HTTP_HOST` and `HTTP_PORT`. |
 | `NATS_URL`, `NATS_USER`, `NATS_PASSWORD` | Server and account for host-run Chat. Compose uses its scoped Chat account. See the [broker runbook](broker.md). |
 | `LLM_QUEUE`, `CHECKPOINT_QUEUE` | Defaults to `llm_queue` and `checkpoint_queue`. Use the same names on all callers. |
-| `REDIS_URL`, `EVENT_CHANNEL_PREFIX`, `CANCEL_CHANNEL` | Compose defaults to `redis://redis:6379/0`, `llm:events:`, and `llm:cancel`. Match all three on the Worker. |
+| `REDIS_URL`, `EVENT_CHANNEL_PREFIX`, `CANCEL_CHANNEL` | Compose defaults to the local Redis using the password from `make env`, `llm:events:`, and `llm:cancel`. Match all three on the Worker. |
 | `RUN_OWNER_TTL_SECONDS`, `RELAY_MAX_SECONDS` | Defaults to two hours for ownership and 35 minutes for each SSE connection. PostgreSQL removes expired ownership records hourly. The Worker sets the retention on its Redis streams. |
 | `POLL_INTERVAL_SECONDS`, `EVENT_READ_BATCH`, `REDIS_MAX_CONNECTIONS` | Defaults to two seconds, 100 events per read, and 512 blocking Redis connections per Chat replica. |
-| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | OpenAI-compatible endpoint and credentials for title generation, moderation, and jailbreak screening. Without the endpoint, new conversations use a title derived from the turn. |
+| `LITELLM_BASE_URL`, `LITELLM_API_KEY` | OpenAI-compatible endpoint and credentials for title generation, moderation, and jailbreak screening. Compose sets them to `https://api.openai.com/v1` and `OPENAI_API_KEY`. Without the endpoint, new conversations use a title derived from the turn. |
 | `MODERATION_ENABLED`, `MODERATION_FAIL_CLOSED` | Screening defaults to enabled. Provider failures allow the turn by default. Set `MODERATION_FAIL_CLOSED=true` to block when screening is unavailable. |
 | `CORS_ALLOW_ORIGINS` | Optional comma-separated list or JSON array of desktop or browser origins. |
 

@@ -14,11 +14,14 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run make env to set REDIS_PASSWORD}
+    entrypoint: ["/bin/sh", "/redis-start.sh"]
     volumes:
       - chat-redis-data:/data
+      - ./infra/chat/redis-start.sh:/redis-start.sh:ro
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -59,7 +62,7 @@ services:
       NATS_PASSWORD: ${NATS_CHAT_PASSWORD:?Set NATS_CHAT_PASSWORD}
       LLM_QUEUE: ${LLM_QUEUE:-llm_queue}
       CHECKPOINT_QUEUE: ${CHECKPOINT_QUEUE:-checkpoint_queue}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:?Run make env to set REDIS_PASSWORD}@redis:6379/0}
       EVENT_CHANNEL_PREFIX: ${EVENT_CHANNEL_PREFIX:-llm:events:}
       CANCEL_CHANNEL: ${CANCEL_CHANNEL:-llm:cancel}
       RUN_OWNER_TTL_SECONDS: ${RUN_OWNER_TTL_SECONDS:-7200}
@@ -69,9 +72,9 @@ services:
       REDIS_MAX_CONNECTIONS: ${REDIS_MAX_CONNECTIONS:-512}
       REDIS_SOCKET_TIMEOUT: ${REDIS_SOCKET_TIMEOUT:-30}
       EVENT_STREAM_TTL_SECONDS: ${EVENT_STREAM_TTL_SECONDS:-3600}
-      LITELLM_BASE_URL: ${LITELLM_BASE_URL:-}
-      LITELLM_API_KEY: ${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:-}}
-      TITLE_GEN_MODEL: ${TITLE_GEN_MODEL:-gpt-4.1-nano}
+      LITELLM_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      LITELLM_API_KEY: ${OPENAI_API_KEY:-}
+      TITLE_GEN_MODEL: ${TITLE_GEN_MODEL:-gpt-4o-mini}
       MODERATION_ENABLED: ${MODERATION_ENABLED:-true}
       MODERATION_MODEL: ${MODERATION_MODEL:-omni-moderation-latest}
       MODERATION_JAILBREAK_MODEL: ${MODERATION_JAILBREAK_MODEL:-gpt-4o-mini}

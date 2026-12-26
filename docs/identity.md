@@ -4,43 +4,12 @@
 
 Authelia runs in one container with SQLite and a file-backed account list. PostgreSQL stores kAI users, memberships, invitations and consent.
 
-1. Copy `.env.example` to `.env` in a fresh checkout. In an existing checkout, add the new settings to the local file. Set each of the six identity secret fields to its own value from `openssl rand -hex 32`.
-2. Add `127.0.0.1 auth.kai.test` to your hosts file. Install mkcert and run the following from the repository root to create trusted local TLS and a separate OIDC signing key. [mkcert installation](https://github.com/FiloSottile/mkcert#installation)
+1. Run `make env` from the repository root. It fills missing secrets in `.env` and generates the TLS certificate, TLS key, OIDC signing key, and Argon2id user file in `infra/identity/authelia/local`. It preserves existing values and keys. Keep `.env` and the Authelia material with the matching data volumes when backing up or restoring a local environment.
+2. Open `.local/accounts.json` privately for the generated passwords. The file is mode `0600` and lives outside the container mounts. Authelia reads only the password hashes in `users.yml`. The generated `kaiadmin` email matches `INITIAL_ORG_ADMIN_EMAIL`, which grants the initial workspace administrator role. The generated `kaimember` signs in with the default member role. An existing Authelia user file keeps its existing accounts.
+3. Run `make up`. For Chromium-family browsers on Linux, run `make trust-browser` once to trust the generated server certificate in your user NSS store. For a browser with its own store, set trust for the local issuer in that browser. The generated certificate is valid for one year and covers `auth.kai.localhost`. Go services and `make desktop` use the project-local trust file. Check `curl -fsS http://127.0.0.1:8003/health` and open `https://auth.kai.localhost:9000/.well-known/openid-configuration`.
+4. Launch `make desktop` and sign in. An independent test client should use issuer `https://auth.kai.localhost:9000`, public client ID `kai-desktop`, and the exact callback URL set in `OIDC_REDIRECT_URI`. Use authorization code with PKCE S256 and request `openid profile email groups offline_access`. Send the returned access token to `POST /me/sync` after sign-in and refresh. `GET /me` and `GET /me/scopes` return the application profile and workspace access.
 
-   ```sh
-   mkcert -install
-   mkdir -p infra/identity/authelia/local
-   (
-     cd infra/identity/authelia/local
-     umask 077
-     mkcert -cert-file tls.crt -key-file tls.key auth.kai.test
-     cp "$(mkcert -CAROOT)/rootCA.pem" ca.crt
-     chmod 644 ca.crt
-     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out oidc.key
-   )
-   ```
-
-3. Generate an Argon2id password hash with the following command. It prompts for the password.
-
-   ```sh
-   docker run --rm -it ghcr.io/authelia/authelia:4.39.28 authelia crypto hash generate argon2
-   ```
-
-   Create `infra/identity/authelia/local/users.yml` with the administrator account. Paste the generated digest as the password value. Keep usernames stable and assign each account a unique email you control.
-
-   ```yaml
-   users:
-     kaiadmin:
-       displayname: Kai Admin
-       email: <your verified email address>
-       password: '<paste the Argon2id digest>'
-       groups: [org_admin]
-   ```
-
-4. Set `INITIAL_ORG_ADMIN_EMAIL` in `.env` to the same email address. This grants the first matching sign-in account the initial workspace administrator role. Run `docker compose up -d --build`. Check `curl -fsS http://localhost:8003/health` and open `https://auth.kai.test:9000/.well-known/openid-configuration`.
-5. Configure the desktop or test client with issuer `https://auth.kai.test:9000`, public client ID `kai-desktop`, and the exact callback URL set in `OIDC_REDIRECT_URI`. Use authorization code with PKCE S256 and request `openid profile email groups offline_access`. Send the returned access token to `POST /me/sync` after sign-in and refresh. `GET /me` and `GET /me/scopes` return the application profile and workspace access.
-
-The access token audience is `kai-api` by default. Go services verify the exact issuer and fetch its RS256 keys from `/jwks.json`. Set `OIDC_JWKS_URL` for a custom JWKS endpoint. Compose shares the browser-facing hostname through a network alias and mounts the local CA for Go. If you change `AUTHELIA_HOST`, update the hosts entry and TLS certificate. The default issuer follows `AUTHELIA_HOST` and `AUTHELIA_PORT`. For local Go development, set `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` and `INTERNAL_SIGNING_KEY`, then run `make svc-identity`. Keep `/internal/*` on the backend network and give its signing key only to trusted services.
+The access token audience is `kai-api` by default. Go services verify the exact issuer and fetch its RS256 keys from `/jwks.json`. Set `OIDC_JWKS_URL` for a custom JWKS endpoint. Compose shares the browser-facing hostname through a network alias and mounts the local trust file for Go. If you change `AUTHELIA_HOST`, update its local DNS and TLS certificate. The default issuer follows `AUTHELIA_HOST` and `AUTHELIA_PORT`. For local Go development, set `DATABASE_URL`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_AUDIENCE` and `INTERNAL_SIGNING_KEY`, then run `make svc-identity`. Keep `/internal/*` on the backend network and give its signing key only to trusted services.
 
 [Authelia user database](https://www.authelia.com/configuration/first-factor/file/) · [Authelia OIDC clients](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/)
 
