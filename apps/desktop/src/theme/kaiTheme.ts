@@ -1,5 +1,6 @@
 import {defineTheme} from '@astryxdesign/core/theme';
 import {neutralPalettes, neutralTheme} from '@astryxdesign/theme-neutral';
+import { cobalt } from '../brand/cobalt';
 
 const {blue, white} = neutralPalettes;
 const withAlpha = (color: string, alpha: string) => `${color}${alpha}`;
@@ -67,11 +68,11 @@ const spaceOnEightGrid = {
  * a glow along its lower edge. Both flow (`silk-flow` in app.css) for as long as the pointer rests on the button or
  * the button is busy, and stop where they are after. White text keeps 4.5:1 on the lightest fold; the brighter glow stays below it.
  */
-const cobalt = { fold: '#0c3bc2', silk: '#1b60f2', sheen: '#2769f3', glow: 'rgba(140, 190, 255, 0.85)' };
+const { fold, base, sheen, glow } = cobalt.button;
 const silkFill = {
   backgroundImage: [
-    `radial-gradient(ellipse 22% 42% at 50% 112%, ${cobalt.glow}, transparent)`,
-    `linear-gradient(115deg, ${cobalt.sheen} 0%, ${cobalt.silk} 14%, ${cobalt.fold} 30%, ${cobalt.sheen} 46%, ${cobalt.silk} 54%, ${cobalt.fold} 70%, ${cobalt.sheen} 86%, ${cobalt.fold} 100%)`,
+    `radial-gradient(ellipse 22% 42% at 50% 112%, ${glow}, transparent)`,
+    `linear-gradient(115deg, ${sheen} 0%, ${base} 14%, ${fold} 30%, ${sheen} 46%, ${base} 54%, ${fold} 70%, ${sheen} 86%, ${fold} 100%)`,
   ].join(', '),
   backgroundSize: '300% 100%',
   animation: 'silk-flow 2.4s ease-in-out infinite alternate paused',
@@ -130,7 +131,7 @@ export const kaiTheme = defineTheme({
         '--color-text-primary': 'light-dark(var(--color-on-light), var(--color-on-dark))',
         '--color-border-emphasized': 'light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))',
         // Every state wears the silk. Disabled, Astryx fades it and it stays still; busy, it flows by itself.
-        backgroundColor: cobalt.silk,
+        backgroundColor: base,
         ...silkFill,
         ':not([aria-disabled="true"]):hover': { animationPlayState: 'running' },
         ':is([aria-busy="true"])': { animationPlayState: 'running' },

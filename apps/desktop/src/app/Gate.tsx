@@ -10,20 +10,19 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { Globe, KeyRound } from 'lucide-react';
 import type { CSSProperties } from 'react';
 import { useIntl } from 'react-intl';
+import { Silk } from '../brand/Silk';
+import { useSmoothCorners } from '../brand/smoothCorners';
+import { Wordmark } from '../brand/Wordmark';
 import type { SignInMethod } from '../platform/session';
 import googleMark from './google.svg';
 import { Pitch } from './Pitch';
-import { Silk } from './Silk';
-import silk from './silk.webp';
-import { useSmoothCorners } from './smoothCorners';
-import wordmark from './wordmark.svg';
 
 export type GateStatus = 'loading' | 'idle' | 'resuming' | 'signingIn' | 'signingOut';
 
 /** Silk in the kAI cobalt: a rounded panel on the left, or the whole of a narrow window. */
-const silkStyle: CSSProperties = { background: `url(${silk}) left bottom / cover no-repeat`, position: 'relative' };
+const silkStyle: CSSProperties = { position: 'relative' };
 const wordmarkStyle: CSSProperties = {
-  position: 'absolute', insetInlineStart: 'var(--spacing-12)', insetBlockEnd: 'var(--spacing-12)', width: '28%', maxWidth: 240,
+  position: 'absolute', insetInlineStart: 'var(--spacing-12)', insetBlockEnd: 'var(--spacing-12)', maxWidth: 240,
 };
 /** Above the silk in a narrow window, where the card floats on it. The pitch hangs from it and is sized by its width. */
 const aboveStyle: CSSProperties = { position: 'relative', containerType: 'inline-size' };
@@ -52,10 +51,6 @@ const pageStyle: CSSProperties = {
 const cardRadius = 48;
 const silkRadius = 56;
 const markStyle: CSSProperties = { display: 'block', width: 'var(--spacing-5)', height: 'var(--spacing-5)' };
-/** On the card in a narrow window: the wordmark in the colour of the text, so it shows in light and dark. */
-const cardWordmarkStyle: CSSProperties = {
-  aspectRatio: '187 / 100', width: 30, backgroundColor: 'var(--color-text-primary)', mask: `url("${wordmark}") center / contain no-repeat`,
-};
 
 const errorMessages: Record<string, string> = {
   session_expired: 'expired',
@@ -109,7 +104,7 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
       {wide && roomy && <Pitch />}
       <VStack ref={card} gap={wide ? 10 : 8} hAlign="stretch" vAlign="center" style={wide ? wideCardStyle : cardStyle}>
         <VStack gap={8} hAlign="stretch">
-          {!wide && <VStack role="img" aria-label="kAI" style={cardWordmarkStyle} />}
+          {!wide && <Wordmark width={30} />}
           <VStack gap={2}>
             <Heading level={1} type={wide ? 'display-1' : undefined}>{title}</Heading>
             {checking ? (
@@ -158,7 +153,7 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
     <Grid columns={2} height="100%" style={pageStyle}>
       <VStack ref={silkPanel} height="100%" style={silkStyle}>
         <Silk />
-        <img src={wordmark} alt="kAI" style={wordmarkStyle} />
+        <Wordmark color="white" width="28%" style={wordmarkStyle} />
       </VStack>
       <VStack vAlign="center" hAlign="center" height="100%">{signIn}</VStack>
     </Grid>
