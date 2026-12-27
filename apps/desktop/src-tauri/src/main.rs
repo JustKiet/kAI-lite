@@ -1,5 +1,6 @@
 mod connector_oauth;
 mod session;
+mod vault;
 
 use tauri_plugin_opener::OpenerExt;
 
@@ -29,6 +30,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            session::remembered_account,
+            session::resume_session,
             session::sign_in,
             session::sign_in_method,
             session::session_access,

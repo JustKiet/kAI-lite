@@ -132,6 +132,18 @@ test('keeps sign-in usable in the smallest window', async ({ page }) => {
   await open(page, { method: 'google' });
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('No invitation yet?')).toBeInViewport({ ratio: 1 });
+  // The wordmark leads the card, in line with the title.
+  const wordmark = (await page.getByRole('main').getByRole('img', { name: 'kAI' }).boundingBox())!;
+  const title = (await page.getByRole('heading').boundingBox())!;
+  expect(wordmark.x).toBe(title.x);
+  expect(wordmark.y + wordmark.height).toBeLessThan(title.y);
+  // Its letters are shorter than the title's capitals.
+  const capitals = await page.getByRole('heading').evaluate((heading) => {
+    const context = document.createElement('canvas').getContext('2d')!;
+    context.font = getComputedStyle(heading).font;
+    return context.measureText('W').actualBoundingBoxAscent;
+  });
+  expect(wordmark.height).toBeLessThan(capitals);
 });
 
 test('waits for the browser without accepting a second click', async ({ page }) => {
@@ -147,4 +159,59 @@ test('says why sign-in failed and offers it again', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'No access to this workspace' })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: 'Your account cannot access this workspace.' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeEnabled();
+});
+
+/** Someone who signed in before. Records the commands the screen sends. */
+async function comeBack(page: Page, resume: 'fresh' | 'expired' | 'offline') {
+  await page.addInitScript((resume) => {
+    const sent: string[] = [];
+    Object.assign(window, {
+      sent,
+      isTauri: true,
+      __TAURI_INTERNALS__: {
+        async invoke(command: string, args?: { another?: boolean }) {
+          if (command === 'session_access') return null;
+          if (command === 'sign_in_method') return 'google';
+          if (command === 'remembered_account') return 'Ada Lovelace';
+          sent.push(args?.another ? `${command} another` : command);
+          if (command === 'resume_session' && resume === 'expired') return null;
+          if (command === 'resume_session' && resume === 'offline') throw 'unavailable';
+          return new Promise(() => {});
+        },
+      },
+    });
+  }, resume);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+}
+const sent = (page: Page) => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
+
+test('continues as the remembered account in one click, without the browser', async ({ page }) => {
+  await comeBack(page, 'fresh');
+  await page.getByRole('button', { name: 'Continue as Ada Lovelace' }).click();
+  await expect(page.getByRole('button', { name: 'Signing in…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use another account' })).toHaveCount(0);
+  expect(await sent(page)).toEqual(['resume_session']);
+});
+
+test('goes on to the browser from the same click when the session has run out', async ({ page }) => {
+  await comeBack(page, 'expired');
+  await page.getByRole('button', { name: 'Continue as Ada Lovelace' }).click();
+  await expect(page.getByRole('button', { name: 'Waiting for your browser…' })).toBeVisible();
+  expect(await sent(page)).toEqual(['resume_session', 'sign_in']);
+});
+
+test('keeps the account on offer when the server cannot be reached', async ({ page }) => {
+  await comeBack(page, 'offline');
+  await page.getByRole('button', { name: 'Continue as Ada Lovelace' }).click();
+  await expect(page.getByRole('heading', { name: 'Couldn’t sign you in' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue as Ada Lovelace' })).toBeVisible();
+  expect(await sent(page)).toEqual(['resume_session']);
+});
+
+test('lets someone else sign in through the browser', async ({ page }) => {
+  await comeBack(page, 'fresh');
+  await page.getByRole('button', { name: 'Use another account' }).click();
+  await expect(page.getByRole('button', { name: 'Waiting for your browser…' })).toBeVisible();
+  expect(await sent(page)).toEqual(['sign_in another']);
 });

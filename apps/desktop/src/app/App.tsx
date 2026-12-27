@@ -8,7 +8,7 @@ import { adminAccess } from '../admin/model';
 import { ChatRuns } from '../chat/runs';
 import { createClient } from '../platform/client';
 import {
-  desktop, isAccessError, sessionAccess, signIn, signInMethod, signOut, type Access, type WorkspaceIdentity, type SignInMethod,
+  desktop, isAccessError, rememberedAccount, resumeSession, sessionAccess, signIn, signInMethod, signOut, type Access, type WorkspaceIdentity, type SignInMethod,
 } from '../platform/session';
 import { useAccount, useAccountIdentity } from '../settings/account';
 import { useConsentPrompt } from '../settings/data';
@@ -39,6 +39,7 @@ export function App() {
   useApplyPreferences();
   const [error, setError] = useState<unknown>();
   const [method, setMethod] = useState<SignInMethod>();
+  const [remembered, setRemembered] = useState<string>();
   const locale = (identity?.profile.settings?.locale ?? navigator.language).startsWith('vi') ? 'vi' : 'en';
 
   useEffect(() => {
@@ -51,6 +52,9 @@ export function App() {
     useConsentPrompt.getState().reset();
   }, [signedIn?.profile.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Without an answer the screen offers a plain sign-in.
+  const recall = useCallback(() => rememberedAccount().then((name) => setRemembered(name || undefined), () => {}), []);
+
   useEffect(() => {
     if (!desktop) return;
     let active = true;
@@ -60,11 +64,11 @@ export function App() {
       if (active && access) setIdentity(identityOf(access));
     }).catch((failure) => {
       if (active) setError(failure);
-    }).finally(() => {
+    }).then(recall).finally(() => {
       if (active) setStatus('idle');
     });
     return () => { active = false; };
-  }, []);
+  }, [recall]);
 
   const updateIdentity = useCallback((access: Access) => {
     setIdentity((current) => current?.profile.id === access.profile.id ? identityOf(access) : current);
@@ -74,14 +78,24 @@ export function App() {
     if (!isAccessError(failure)) return;
     setError(failure);
     setIdentity(undefined);
-  }, []);
+    void recall();
+  }, [recall]);
 
-  async function logIn() {
-    setStatus('signingIn');
+  async function logIn(another = false) {
     setError(undefined);
     try {
-      setIdentity(identityOf(await signIn()));
+      let access: Access | null = null;
+      if (remembered && !another) {
+        setStatus('resuming');
+        access = await resumeSession();
+      }
+      if (!access) {
+        setStatus('signingIn');
+        access = await signIn(another);
+      }
+      setIdentity(identityOf(access));
     } catch (failure) {
+      await recall();
       setError(failure);
     } finally {
       setStatus('idle');
@@ -95,6 +109,7 @@ export function App() {
     try {
       await signOut();
     } finally {
+      await recall();
       setStatus('idle');
     }
   }
@@ -105,7 +120,7 @@ export function App() {
         {identity ? (
           <Workspace key={identity.profile.id} identity={identity} update={updateIdentity} loseAccess={loseAccess} logOut={logOut} />
         ) : (
-          <Gate status={status} error={error} logIn={logIn} desktop={desktop} method={method} />
+          <Gate status={status} error={error} logIn={logIn} desktop={desktop} method={method} remembered={remembered} />
         )}
       </IntlProvider>
     </AstryxProviders>

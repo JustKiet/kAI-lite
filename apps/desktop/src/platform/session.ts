@@ -34,8 +34,19 @@ export function signInMethod() {
   return invoke<SignInMethod>('sign_in_method');
 }
 
-export function signIn() {
-  return invoke<Access>('sign_in');
+/** The name of the account that signed in last on this computer. */
+export function rememberedAccount() {
+  return invoke<string | null>('remembered_account');
+}
+
+/** Signs the remembered account back in without the browser, or gives null when only the browser can. */
+export function resumeSession() {
+  return invoke<Access | null>('resume_session');
+}
+
+/** Signs in through the browser. `another` offers a choice of account. */
+export function signIn(another = false) {
+  return invoke<Access>('sign_in', { another });
 }
 
 export function sessionAccess(refresh = false) {

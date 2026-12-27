@@ -12,14 +12,13 @@ import type { CSSProperties } from 'react';
 import { useIntl } from 'react-intl';
 import type { SignInMethod } from '../platform/session';
 import googleMark from './google.svg';
-import kaiMark from './mark.svg';
 import { Pitch } from './Pitch';
 import { Silk } from './Silk';
 import silk from './silk.webp';
 import { useSmoothCorners } from './smoothCorners';
 import wordmark from './wordmark.svg';
 
-export type GateStatus = 'loading' | 'idle' | 'signingIn' | 'signingOut';
+export type GateStatus = 'loading' | 'idle' | 'resuming' | 'signingIn' | 'signingOut';
 
 /** Silk in the kAI cobalt: a rounded panel on the left, or the whole of a narrow window. */
 const silkStyle: CSSProperties = { background: `url(${silk}) left bottom / cover no-repeat`, position: 'relative' };
@@ -53,8 +52,9 @@ const pageStyle: CSSProperties = {
 const cardRadius = 48;
 const silkRadius = 56;
 const markStyle: CSSProperties = { display: 'block', width: 'var(--spacing-5)', height: 'var(--spacing-5)' };
-const kaiMarkStyle: CSSProperties = {
-  borderRadius: '28%', display: 'block', width: 'var(--spacing-12)', height: 'var(--spacing-12)',
+/** On the card in a narrow window: the wordmark in the colour of the text, so it shows in light and dark. */
+const cardWordmarkStyle: CSSProperties = {
+  aspectRatio: '187 / 100', width: 30, backgroundColor: 'var(--color-text-primary)', mask: `url("${wordmark}") center / contain no-repeat`,
 };
 
 const errorMessages: Record<string, string> = {
@@ -70,8 +70,10 @@ const errorMessages: Record<string, string> = {
  * Full-page states before the app: loading, signing in, error, removed and no access. None is blank. The sign-in card
  * floats on the page beside a rounded panel of silk. A narrow window has only the card, on the silk.
  */
-export function Gate({ status, error, logIn, desktop, method }: {
-  status: GateStatus; error: unknown; logIn: () => void; desktop: boolean; method?: SignInMethod;
+export function Gate({ status, error, logIn, desktop, method, remembered }: {
+  status: GateStatus; error: unknown; logIn: (another?: boolean) => void; desktop: boolean; method?: SignInMethod;
+  /** The name of the account that can continue. */
+  remembered?: string;
 }) {
   const intl = useIntl();
   const t = (id: string) => intl.formatMessage({ id });
@@ -81,9 +83,10 @@ export function Gate({ status, error, logIn, desktop, method }: {
   const silkPanel = useSmoothCorners<HTMLDivElement>(silkRadius);
   const code = error == null ? undefined : String(error);
   const signingIn = status === 'signingIn';
+  const busy = signingIn || status === 'resuming';
   const checking = status === 'loading' || status === 'signingOut';
 
-  let title = t('gate.welcome');
+  let title = t(remembered ? 'gate.welcomeBack' : 'gate.welcome');
   if (status === 'signingOut') title = t('gate.signingOut');
   else if (status === 'loading') title = t('gate.signingIn');
   else if (code === 'account_removed') title = t('gate.removedTitle');
@@ -96,13 +99,17 @@ export function Gate({ status, error, logIn, desktop, method }: {
     authelia: { label: t('gate.continueAuthelia'), icon: <Icon icon={KeyRound} /> },
     browser: { label: t('signInWithBrowser'), icon: <Icon icon={Globe} /> },
   }[method ?? 'browser'];
+  let label = remembered ? intl.formatMessage({ id: 'gate.continueAs' }, { name: remembered }) : provider.label;
+  if (signingIn) label = t('gate.finishInBrowser');
+  else if (busy) label = t('gate.signingIn');
+  const body = remembered ? 'gate.welcomeBackBody' : 'gate.welcomeBody';
 
   const signIn = (
     <VStack role="main" {...(wide ? wideSize : centredSize)} style={aboveStyle}>
       {wide && roomy && <Pitch />}
       <VStack ref={card} gap={wide ? 10 : 8} hAlign="stretch" vAlign="center" style={wide ? wideCardStyle : cardStyle}>
         <VStack gap={8} hAlign="stretch">
-          {!wide && <img src={kaiMark} alt="kAI" style={kaiMarkStyle} />}
+          {!wide && <VStack role="img" aria-label="kAI" style={cardWordmarkStyle} />}
           <VStack gap={2}>
             <Heading level={1} type={wide ? 'display-1' : undefined}>{title}</Heading>
             {checking ? (
@@ -110,7 +117,7 @@ export function Gate({ status, error, logIn, desktop, method }: {
                 <Spinner size="sm" label={t('loading')} />
                 <Text color="secondary" role="status">{t(status === 'loading' ? 'gate.checking' : 'loading')}</Text>
               </HStack>
-            ) : !code && <Text color="secondary">{t(desktop ? 'gate.welcomeBody' : 'appOnly')}</Text>}
+            ) : !code && <Text color="secondary">{t(desktop ? body : 'appOnly')}</Text>}
           </VStack>
           {!checking && code && (
             <Banner
@@ -126,18 +133,21 @@ export function Gate({ status, error, logIn, desktop, method }: {
           {desktop && !checking && (
             <VStack gap={3} hAlign="stretch">
               <Button
-                label={signingIn ? t('gate.finishInBrowser') : provider.label}
-                icon={signingIn ? undefined : provider.icon}
+                label={label}
+                icon={busy ? undefined : provider.icon}
                 variant="secondary"
                 size="lg"
                 width="100%"
-                isLoading={signingIn}
-                onClick={logIn}
+                isLoading={busy}
+                onClick={() => logIn()}
               />
+              {remembered && !busy && (
+                <Button label={t('gate.anotherAccount')} variant="ghost" size="lg" width="100%" onClick={() => logIn(true)} />
+              )}
               {signingIn && <Text color="secondary" role="status">{t('openingBrowser')}</Text>}
             </VStack>
           )}
-          <Text color="secondary">{t('gate.needAccess')}</Text>
+          {!remembered && <Text color="secondary">{t('gate.needAccess')}</Text>}
         </VStack>
       </VStack>
     </VStack>
