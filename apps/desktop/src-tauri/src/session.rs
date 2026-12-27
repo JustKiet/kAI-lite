@@ -129,6 +129,14 @@ impl Auth {
         })
     }
 
+    fn method(&self) -> &'static str {
+        if self.authelia.is_some() {
+            "authelia"
+        } else {
+            "google"
+        }
+    }
+
     async fn discover(&self, provider: &Authelia) -> Result<Discovery, AuthError> {
         let url = url_at(&provider.issuer, "/.well-known/openid-configuration");
         let discovery: Discovery = decode(self.client.get(url).send().await).await?;
@@ -397,6 +405,12 @@ pub(crate) async fn receive_callback<T>(
             }
         }
     }).await.map_err(|_| AuthError::SignInTimedOut)?
+}
+
+/// Lets the sign-in screen name the provider the browser will open.
+#[tauri::command]
+pub fn sign_in_method(auth: State<'_, Auth>) -> &'static str {
+    auth.method()
 }
 
 #[tauri::command]
@@ -719,6 +733,7 @@ mod tests {
     #[tokio::test]
     async fn exchanges_rotates_retries_and_clears_rejected_sessions() {
         let (auth, listener) = mock_identity().await;
+        assert_eq!(auth.method(), "google");
         let server = async {
             reply(
                 &listener,
@@ -803,6 +818,7 @@ mod tests {
             issuer: auth.identity.clone(),
             redirect: redirect.clone(),
         });
+        assert_eq!(auth.method(), "authelia");
         let discovery = Discovery {
             issuer: auth.identity.clone(),
             authorization_endpoint: auth.identity.join("authorize").unwrap(),

@@ -15,7 +15,11 @@ const problems = new WeakMap<Page, string[]>();
 test.beforeEach(({ page }) => {
   const list: string[] = [];
   problems.set(page, list);
-  page.on('console', (message) => { if (['error', 'warning'].includes(message.type())) list.push(`${message.type()}: ${message.text()}`); });
+  page.on('console', (message) => {
+    // Headless Chromium says this about its own copying of the sign-in screen's WebGL canvas.
+    if (/GL Driver Message .*GPU stall due to ReadPixels/.test(message.text())) return;
+    if (['error', 'warning'].includes(message.type())) list.push(`${message.type()}: ${message.text()}`);
+  });
   page.on('pageerror', (error) => list.push(`pageerror: ${error.message}`));
 });
 test.afterEach(async ({ page }) => {

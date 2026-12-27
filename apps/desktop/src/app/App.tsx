@@ -7,7 +7,9 @@ import { Navigate, Route, Routes } from 'react-router';
 import { adminAccess } from '../admin/model';
 import { ChatRuns } from '../chat/runs';
 import { createClient } from '../platform/client';
-import { desktop, isAccessError, sessionAccess, signIn, signOut, type Access, type WorkspaceIdentity } from '../platform/session';
+import {
+  desktop, isAccessError, sessionAccess, signIn, signInMethod, signOut, type Access, type WorkspaceIdentity, type SignInMethod,
+} from '../platform/session';
 import { useAccount, useAccountIdentity } from '../settings/account';
 import { useConsentPrompt } from '../settings/data';
 import { AppShell } from '../shell/AppShell';
@@ -36,6 +38,7 @@ export function App() {
   const [status, setStatus] = useState<GateStatus>(desktop ? 'loading' : 'idle');
   useApplyPreferences();
   const [error, setError] = useState<unknown>();
+  const [method, setMethod] = useState<SignInMethod>();
   const locale = (identity?.profile.settings?.locale ?? navigator.language).startsWith('vi') ? 'vi' : 'en';
 
   useEffect(() => {
@@ -51,6 +54,8 @@ export function App() {
   useEffect(() => {
     if (!desktop) return;
     let active = true;
+    // Without an answer the button keeps its general label.
+    signInMethod().then((found) => { if (active) setMethod(found); }, () => {});
     void sessionAccess().then((access) => {
       if (active && access) setIdentity(identityOf(access));
     }).catch((failure) => {
@@ -100,7 +105,7 @@ export function App() {
         {identity ? (
           <Workspace key={identity.profile.id} identity={identity} update={updateIdentity} loseAccess={loseAccess} logOut={logOut} />
         ) : (
-          <Gate status={status} error={error} logIn={logIn} desktop={desktop} />
+          <Gate status={status} error={error} logIn={logIn} desktop={desktop} method={method} />
         )}
       </IntlProvider>
     </AstryxProviders>
