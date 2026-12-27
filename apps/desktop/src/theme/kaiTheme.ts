@@ -1,5 +1,6 @@
 import {defineTheme} from '@astryxdesign/core/theme';
 import {neutralPalettes, neutralTheme} from '@astryxdesign/theme-neutral';
+import { cobalt } from '../brand/cobalt';
 
 const {blue, white} = neutralPalettes;
 const withAlpha = (color: string, alpha: string) => `${color}${alpha}`;
@@ -67,15 +68,25 @@ const spaceOnEightGrid = {
  * a glow along its lower edge. Both flow (`silk-flow` in app.css) for as long as the pointer rests on the button or
  * the button is busy, and stop where they are after. White text keeps 4.5:1 on the lightest fold; the brighter glow stays below it.
  */
-const cobalt = { fold: '#0c3bc2', silk: '#1b60f2', sheen: '#2769f3', glow: 'rgba(140, 190, 255, 0.85)' };
+const { fold, base, sheen, glow } = cobalt.button;
 const silkFill = {
   backgroundImage: [
-    `radial-gradient(ellipse 22% 42% at 50% 112%, ${cobalt.glow}, transparent)`,
-    `linear-gradient(115deg, ${cobalt.sheen} 0%, ${cobalt.silk} 14%, ${cobalt.fold} 30%, ${cobalt.sheen} 46%, ${cobalt.silk} 54%, ${cobalt.fold} 70%, ${cobalt.sheen} 86%, ${cobalt.fold} 100%)`,
+    `radial-gradient(ellipse 22% 42% at 50% 112%, ${glow}, transparent)`,
+    `linear-gradient(115deg, ${sheen} 0%, ${base} 14%, ${fold} 30%, ${sheen} 46%, ${base} 54%, ${fold} 70%, ${sheen} 86%, ${fold} 100%)`,
   ].join(', '),
   backgroundSize: '300% 100%',
   animation: 'silk-flow 2.4s ease-in-out infinite alternate paused',
 };
+
+/**
+ * A button's edge springs out around its label under the pointer, in the button's own colour, and snaps back when
+ * pressed. The label never changes size. Joined buttons and a button whose menu is open keep their edge.
+ */
+const canGrow = ':not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *)';
+const edge = (color: string) => ({
+  [`${canGrow}:hover`]: { boxShadow: `0 0 0 3px ${color}` },
+  [`${canGrow}:active`]: { boxShadow: `0 0 0 0 ${color}`, transitionDuration: '0.12s' },
+});
 
 /**
  * The kAI Desktop theme: Astryx's neutral theme with a cobalt accent for vibrance (2026-12-21). The accent drives
@@ -89,6 +100,9 @@ const silkFill = {
 export const kaiTheme = defineTheme({
   name: 'kai',
   extends: neutralTheme,
+  // Unhurried, like macOS (user, 2026-12-28: "stuffs are too fast"): 1.4 times the neutral theme's 125 and 300ms. The
+  // time overlays stay mounted for their exit follows it (`tempo` in shell/exit.ts).
+  motion: { fast: 175, medium: 420, slow: 975, ratio: 0.75 },
   tokens: {
     '--color-accent': [blue.light[40], blue.light[50]],
     '--color-accent-muted': [withAlpha(blue.light[50], '1F'), withAlpha(blue.light[60], '33')],
@@ -124,14 +138,33 @@ export const kaiTheme = defineTheme({
     // Key caps inside a primary button: white caps with dark labels in light mode, and in dark mode the same dark caps
     // with light labels as everywhere else (the sidebar's 10% white over the page colour, made solid so cobalt does not
     // show through). The button's own label keeps its on-accent colour in both.
+    // Tooltips wait longer and fade in slower (user, 2026-12-28). Astryx opens them after 200ms and has no setting for
+    // all of them; its fade keeps them invisible until it starts, so this delay adds to that: 0.6s of hovering in all.
+    tooltip: {
+      base: { animationDelay: '0.4s', animationDuration: '0.4s' },
+    },
+    // Muted cards (sources, files, suggestions) in dark mode: Astryx's 5% white made a hovered card exactly the colour of
+    // the page around it (user, 2026-12-28: "should be lighter"). It now ends up clearly lighter than the page.
+    'clickable-card': {
+      'variant:muted': {
+        '--color-overlay-hover': 'light-dark(#0000000D, #ffffff24)',
+        '--color-overlay-pressed': 'light-dark(#0000001A, #ffffff33)',
+      },
+    },
     button: {
+      base: {
+        transition: 'background-image 0.175s, background-color 0.175s, color 0.175s, opacity 0.175s, transform 0.175s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.35s cubic-bezier(0.34, 1.8, 0.64, 1)',
+        ...edge('var(--color-overlay-hover)'),
+      },
+      'variant:secondary': edge('var(--color-neutral)'),
       'variant:primary': {
         '--color-neutral': 'light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))',
         '--color-text-primary': 'light-dark(var(--color-on-light), var(--color-on-dark))',
         '--color-border-emphasized': 'light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))',
         // Every state wears the silk. Disabled, Astryx fades it and it stays still; busy, it flows by itself.
-        backgroundColor: cobalt.silk,
+        backgroundColor: base,
         ...silkFill,
+        ...edge(`color-mix(in srgb, ${base} 50%, transparent)`),
         ':not([aria-disabled="true"]):hover': { animationPlayState: 'running' },
         ':is([aria-busy="true"])': { animationPlayState: 'running' },
       },

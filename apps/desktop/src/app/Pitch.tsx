@@ -1,7 +1,7 @@
 import { Text } from '@astryxdesign/core/Text';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { useIntl } from 'react-intl';
-import { reducedMotion } from './motion';
+import { reducedMotion } from '../brand/motion';
 import { performLines } from './performLines';
 
 /** Each has a `gate.pitch.<name>` line and a `.more` line under it. */

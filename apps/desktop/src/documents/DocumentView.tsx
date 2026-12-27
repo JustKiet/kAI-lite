@@ -24,6 +24,7 @@ import { modKey } from '../shell/preferences';
 import { PageHeader, Screen } from '../shell/Page';
 import { useUntilExited } from '../shell/exit';
 import { toast } from '../shell/toast';
+import { Appear } from '../shell/Appear';
 import { Chunks, chunksKey } from './Chunks';
 import { AssistantDrawer, AssistantPanel, assistantKeys, overlayOpen, useAssistantDock } from './dock';
 import { Facts } from './Facts';
@@ -225,10 +226,11 @@ export function DocumentView({ client, runs, identity, logOut, id, thread, setTh
                     endContent={tabCounts.chunks != null ? <Badge label={tabCounts.chunks} /> : undefined} />
                 </TabList>
               </StackItem>
-              {!assistant && section !== 'summary' && (
-                <Button ref={dock.opener} label={t('openAssistant')} variant="secondary" size="sm" endContent={<Kbd keys={assistantKeys} />}
-                  onClick={() => toggle(true)} />
-              )}
+              {/* The summary has its own button. */}
+              <Appear shown={!assistant && section !== 'summary'}>
+                <Button ref={section === 'summary' ? undefined : dock.opener} label={t('openAssistant')} variant="secondary" size="sm"
+                  endContent={<Kbd keys={assistantKeys} />} onClick={() => toggle(true)} />
+              </Appear>
             </HStack>
           </LayoutHeader>
         )}
@@ -238,7 +240,7 @@ export function DocumentView({ client, runs, identity, logOut, id, thread, setTh
         ) : (
           <LayoutContent id={panel} role="tabpanel" aria-label={label} padding={6}>
             {section === 'summary'
-              ? <Summary item={item} askAbout={assistant ? undefined : () => toggle(true)} opener={dock.opener} after={inline} />
+              ? <Summary item={item} askAbout={() => toggle(true)} asking={assistant} opener={dock.opener} after={inline} />
               : <Chunks client={client} item={item} query={chunkQuery} />}
           </LayoutContent>
         )}

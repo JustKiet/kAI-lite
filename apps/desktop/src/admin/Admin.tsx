@@ -130,7 +130,7 @@ export function Admin({ client, identity }: { client: Client; identity: Workspac
 
   return (
     <AdminContext.Provider value={context}>
-      <ListDetail list={<Pane place={place} tab={tab} />} listLabel={t('ad.pane')} saveId="admin" narrow>
+      <ListDetail list={<Pane place={place} tab={tab} />} listLabel={t('ad.pane')} saveId="admin" narrow detail={placeKey}>
         <Layout height="fill" header={header} content={body} />
       </ListDetail>
       <GroupDialog target={target} onClose={() => setTarget(undefined)} onDone={(created) => { if (target?.kind !== 'rename') onCreated(created.id); }} />

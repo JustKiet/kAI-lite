@@ -3,6 +3,7 @@ import {
   behave, openedExternally, release, requests, stored, unexpectedRequests, workspaceFixture,
   type WorkspaceFixtureOptions,
 } from './workspace-fixture';
+import { settled } from './motion';
 
 /** A toast: Astryx's viewport wraps each one in an element marked `data-toast-id`; the text is also copied into a hidden live region. */
 const toast = (page: Page, text: string | RegExp) => page.locator('[data-toast-id]').filter({ hasText: text });
@@ -1026,6 +1027,7 @@ test('a list pane\'s header and the page header beside it are one band: same hei
   const list = pane(page, 'Agents');
   const paneTitle = list.getByRole('heading', { level: 2, name: 'Agents' });
   await expect(paneTitle).toBeVisible();
+  await settled(page);
 
   const check = async () => {
     const [listBox, titleBox, pageTitle] = await Promise.all([list.boundingBox(), paneTitle.boundingBox(), heading(page).boundingBox()]);
@@ -1044,6 +1046,7 @@ test('a list pane\'s header and the page header beside it are one band: same hei
   // and its actions keep their whole labels while the title shortens.
   await list.getByRole('link', { name: /Shared reviewer/ }).first().click();
   await expect(heading(page)).toHaveText('Shared reviewer');
+  await settled(page);
   await check();
   for (const name of ['Duplicate to customize', 'Start a chat']) {
     const action = page.getByRole('button', { name }).or(page.getByRole('link', { name })).first();

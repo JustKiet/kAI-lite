@@ -1,5 +1,13 @@
+import { VStack } from '@astryxdesign/core/Stack';
 import type { CSSProperties } from 'react';
+import { cobalt } from './cobalt';
 import { reducedMotion } from './motion';
+import still from './silk.webp';
+
+/** The silk's colours as shader calls: `#2370ff` becomes `hex(35., 112., 255.)`. */
+const stop = Object.fromEntries(Object.entries(cobalt.silk).map(([name, color]) => [
+  name, `hex(${color.match(/\w\w/g)!.map((pair) => `${parseInt(pair, 16)}.`).join(', ')})`,
+])) as Record<keyof typeof cobalt.silk, string>;
 
 /** Cobalt silk, lit from the upper left. At `time` 0 it is exactly the still in silk.webp, which shows until it runs. */
 const fragment = `
@@ -17,11 +25,11 @@ float noise(vec2 p) {
 }
 
 vec3 ramp(float t) {
-  vec3 c = mix(hex(5., 12., 30.), hex(8., 28., 84.), smoothstep(0., .3, t));
-  c = mix(c, hex(14., 56., 170.), smoothstep(.22, .52, t));
-  c = mix(c, hex(35., 112., 255.), smoothstep(.45, .76, t)); // The kAI cobalt
-  c = mix(c, hex(120., 176., 255.), smoothstep(.74, .92, t));
-  return mix(c, hex(214., 230., 255.), smoothstep(.9, 1.05, t));
+  vec3 c = mix(${stop.night}, ${stop.dusk}, smoothstep(0., .3, t));
+  c = mix(c, ${stop.deep}, smoothstep(.22, .52, t));
+  c = mix(c, ${stop.brand}, smoothstep(.45, .76, t));
+  c = mix(c, ${stop.light}, smoothstep(.74, .92, t));
+  return mix(c, ${stop.pale}, smoothstep(.9, 1.05, t));
 }
 
 float cloth(vec2 p) {
@@ -119,10 +127,18 @@ function run(canvas: HTMLCanvasElement | null) {
   };
 }
 
-const canvasStyle: CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' };
+const fill: CSSProperties = { position: 'absolute', inset: 0 };
+const stillStyle: CSSProperties = { ...fill, background: `url(${still}) left bottom / cover no-repeat` };
+const canvasStyle: CSSProperties = { ...fill, width: '100%', height: '100%' };
 
-/** Slowly flowing silk over the still its parent shows. The light leans towards the pointer. Reduced motion keeps the still. */
+/**
+ * Slowly flowing silk that fills its container, which needs `position: relative` and puts its content after it. The
+ * light leans towards the pointer. A still shows until it runs, without WebGL, and for reduced motion.
+ */
 export function Silk() {
-  if (reducedMotion()) return null;
-  return <canvas ref={run} aria-hidden="true" style={canvasStyle} />;
+  return (
+    <VStack aria-hidden="true" style={stillStyle}>
+      {!reducedMotion() && <canvas ref={run} style={canvasStyle} />}
+    </VStack>
+  );
 }

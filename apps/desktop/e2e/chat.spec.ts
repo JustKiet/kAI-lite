@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { installFixture } from './chat-fixture';
+import { settled } from './motion';
 
 /**
  * The sidebar unmounts a dialog 160 ms after it starts closing, and that timer also clears whatever
@@ -517,6 +518,7 @@ test('shows six sources in two rows of three, cuts long lines short, and shows t
   const cards = sources.getByRole('button', { name: /^Source \d/ });
   await expect(cards).toHaveCount(6);
   await expect(sources.getByRole('button', { name: '+2 more sources' })).toBeVisible();
+  await settled(page);
   const tops = await cards.evaluateAll((buttons) => buttons.map((button) => Math.round(button.parentElement!.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(2);
   expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
@@ -529,6 +531,15 @@ test('shows six sources in two rows of three, cuts long lines short, and shows t
   expect(fits).toEqual({ cut: true, inside: true });
   await title.hover();
   const tip = page.getByRole('tooltip');
+  // It waits before it shows, then fades in.
+  await expect(tip).toBeAttached();
+  const timing = await tip.evaluate((element) => {
+    const popup = element.closest('.astryx-tooltip')!;
+    const { animationDelay, animationDuration, animationFillMode } = getComputedStyle(popup);
+    return { animationDelay, animationDuration, animationFillMode };
+  });
+  expect(timing).toEqual({ animationDelay: '0.4s', animationDuration: '0.4s', animationFillMode: 'backwards' });
+  await expect.poll(() => tip.evaluate((element) => getComputedStyle(element.closest('.astryx-tooltip')!).opacity)).toBe('1');
   await expect(tip).toContainText('Source 1: a long headline that runs well past the width of one card in the reply');
   await expect(tip).toContainText('https://news1.example.com/markets/2026/a-very-long-article-path-1');
 });
@@ -650,4 +661,26 @@ test('a reply lists its files one per row, full width, above its sources', async
   for (const row of [first, second]) expect(Math.abs(row.width - list.width)).toBeLessThanOrEqual(1);
   // The files come before the sources.
   expect(list.y + list.height).toBeLessThanOrEqual((await sources.boundingBox())!.y);
+});
+
+test('a hovered card is lighter than the page around it in dark mode', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await start(page, { hold: 'on', liveFiles: 'on', webSources: 'on' });
+  await messageBox(page).fill('Weather report');
+  await send(page).click();
+  // Not the newest file: that one is open, so its card is blue.
+  const card = page.locator('.astryx-clickable-card').filter({ has: page.getByRole('button', { name: 'report.html' }) });
+  await card.hover();
+  const box = (await card.boundingBox())!;
+  // One pixel inside the card's bottom edge, and one just outside it.
+  const brightness = async (y: number) => {
+    const image = await page.screenshot({ clip: { x: box.x + box.width / 2, y, width: 1, height: 1 } });
+    return page.evaluate(async (data) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]));
+      const context = new OffscreenCanvas(1, 1).getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      return context.getImageData(0, 0, 1, 1).data[0];
+    }, image.toString('base64'));
+  };
+  await expect.poll(async () => await brightness(box.y + box.height - 4) - await brightness(box.y + box.height + 3)).toBeGreaterThan(15);
 });

@@ -18,6 +18,7 @@ import { ApiError, storageRequest, type Artifact, type Citation, type Client } f
 import { toast } from '../shell/toast';
 import { formatSize, hostOf, typeName } from './format';
 import { externalUrl, openExternal } from './links';
+import { useEntrance } from '../shell/entrance';
 
 export { externalUrl, openExternal };
 
@@ -103,19 +104,24 @@ export function SourcesPanel({ client, panel, close, open, back, refreshArtifact
 }) {
   const intl = useIntl();
   const t = (id: string, values?: Record<string, string | number>) => intl.formatMessage({ id }, values);
+  const file = panel.type === 'document' ? panel.id : panel.type === 'artifact' ? panel.file.blob_id : 'sources';
+  const entrance = useEntrance<HTMLDivElement>(file);
+  let content: ReactNode;
   if (panel.type !== 'sources') {
     const title = panel.type === 'document' ? panel.title : panel.file.name;
-    return (
-      <SelectedFile key={panel.type === 'document' ? panel.id : panel.file.blob_id} panel={panel} client={client}
+    content = (
+      <SelectedFile key={file} panel={panel} client={client}
         refreshArtifact={refreshArtifact} close={close} back={back} label={t('chat.artifactLabel', { name: title })} />
     );
+  } else {
+    content = (
+      <Frame icon={BookOpen} title={t('sources')} close={close} closeLabel={t('closePanel')} label={t('sources')}
+        actions={<Text type="supporting" color="secondary">{t('sourceCount', { count: panel.citations.length })}</Text>}>
+        <SourceList citations={panel.citations} focus={panel.focus} open={open} />
+      </Frame>
+    );
   }
-  return (
-    <Frame icon={BookOpen} title={t('sources')} close={close} closeLabel={t('closePanel')} label={t('sources')}
-      actions={<Text type="supporting" color="secondary">{t('sourceCount', { count: panel.citations.length })}</Text>}>
-      <SourceList citations={panel.citations} focus={panel.focus} open={open} />
-    </Frame>
-  );
+  return <VStack ref={entrance} height="100%">{content}</VStack>;
 }
 
 function SourceList({ citations, focus, open }: { citations: Citation[]; focus?: number; open: (panel: Panel) => void }) {

@@ -4,6 +4,8 @@ import { useResizable } from '@astryxdesign/core/Resizable';
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Stack';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
+import { useLocation, useNavigationType } from 'react-router';
+import { useEntrance, usePageEntrance } from './entrance';
 
 /**
  * THE PAGE CONTRACT. Every screen is one <Screen> (an Astryx <Layout height="fill">) inside the app frame (AppShell, see ./AppShell.tsx):
@@ -26,8 +28,9 @@ import { createContext, useContext, type ComponentProps, type ReactNode } from '
  * frame stops using a row and this becomes a plain Layout.
  */
 export function Screen(props: Omit<ComponentProps<typeof Layout>, 'height'>) {
+  const entrance = usePageEntrance<HTMLDivElement>();
   return (
-    <StackItem size="fill">
+    <StackItem size="fill" ref={entrance}>
       <Layout height="fill" {...props} />
     </StackItem>
   );
@@ -137,7 +140,7 @@ export function PageHeader({ title, crumbs, extra, note, children }: {
  * `list` fills the pane: a header (a title and the "New …" button), then rows in an Astryx <List> or <Table>, then the
  * loading, empty and error states. `children` is the detail: its own <Layout> with a <PageHeader> (no breadcrumb: the pane names the list) and the content.
  */
-export function ListDetail({ list, listLabel, saveId, narrow = false, header, end, children }: {
+export function ListDetail({ list, listLabel, saveId, narrow = false, header, end, detail, children }: {
   list: ReactNode;
   /** Names the list pane for screen readers ("Agents"). */
   listLabel: string;
@@ -149,8 +152,13 @@ export function ListDetail({ list, listLabel, saveId, narrow = false, header, en
   header?: ReactNode;
   /** A panel at the far end, for example an inspector. */
   end?: ReactNode;
+  /** Names what the detail shows, which enters when this changes. By default, the address. */
+  detail?: string;
   children: ReactNode;
 }) {
+  const { pathname } = useLocation();
+  // A replaced address is a redirect or a new item getting its id, not someone opening another one.
+  const entrance = useEntrance<HTMLDivElement>(detail ?? pathname, useNavigationType() !== 'REPLACE');
   const resizable = useResizable({ defaultSize: narrow ? 256 : 368, minSize: 256, maxSize: 520, autoSaveId: `kai.list.${saveId}` });
   return (
     <Screen
@@ -160,7 +168,7 @@ export function ListDetail({ list, listLabel, saveId, narrow = false, header, en
           {list}
         </LayoutPanel>
       )}
-      content={children}
+      content={<VStack ref={entrance} width="100%" height="100%">{children}</VStack>}
       end={end}
     />
   );

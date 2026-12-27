@@ -2,8 +2,8 @@ import { Drawer } from '@astryxdesign/core/Drawer';
 import { LayoutPanel } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { VStack } from '@astryxdesign/core/Stack';
-import { useEntryAnimation } from '@astryxdesign/core/hooks';
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { endPanel } from '../shell/entrance';
 import { useUntilExited } from '../shell/exit';
 import { useText } from './text';
 
@@ -46,7 +46,7 @@ export function useAssistantDock() {
   }, []);
   // Docked, the panel's width is the person's to drag, and it is remembered on this device. It is not collapsible: a
   // collapsible panel opens by sliding in from the window's edge, and beside a rail that slides shut at the same time
-  // the two slides compounded into the panel sweeping in over the page (2026-12-26). It mounts in place and fades in.
+  // the two slides compounded into the panel sweeping in over the page (2026-12-26). The panel takes its place at once and only its content slides in.
   const size = useResizable({
     defaultSize: 400,
     minSize: 340,
@@ -60,7 +60,7 @@ export type AssistantDock = ReturnType<typeof useAssistantDock>;
 
 /**
  * The panel docked at the end of the screen (the `end` slot of its Layout), with a handle to drag its width. It is there
- * only while open: it takes its place at once, and its content fades in.
+ * only while open: it takes its place at once, and its content slides in and out.
  */
 export function AssistantPanel({ dock, children }: { dock: AssistantDock; children: ReactNode }) {
   if (!dock.open) return null;
@@ -84,9 +84,14 @@ export function AssistantDrawer({ dock, children }: { dock: AssistantDock; child
 }
 
 function AssistantContent({ dock, entering = false, children }: { dock: AssistantDock; entering?: boolean; children: ReactNode }) {
-  // Astryx's own entry fade (its tempo, and still under reduced motion): the drawer has its own slide, so only the docked panel uses it.
-  const fade = useEntryAnimation('fadeIn');
-  return <VStack ref={dock.pane} height="100%" xstyle={entering ? fade ?? undefined : undefined} data-assistant>{children}</VStack>;
+  // The drawer has its own slide, so only the docked panel's content slides here.
+  const { pane } = dock;
+  const ref = useCallback((element: HTMLElement | null) => {
+    pane.current = element;
+    const leave = entering ? endPanel(element) : undefined;
+    return () => { pane.current = null; leave?.(); };
+  }, [pane, entering]);
+  return <VStack ref={ref} height="100%" data-assistant>{children}</VStack>;
 }
 
 /** The assistant's message box: a plain field, or the chat composer's editable element. */

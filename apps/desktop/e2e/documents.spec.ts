@@ -4,6 +4,7 @@ import {
   behave, chatQueries, documentsFixture, openedExternally, release, requests, unexpectedRequests,
   type DocumentsFixtureOptions,
 } from './documents-fixture';
+import { settled } from './motion';
 
 /** Signs in on `path` and waits for the shell. */
 async function open(page: Page, path: string, options: DocumentsFixtureOptions = {}) {
@@ -799,7 +800,7 @@ test('sends the page the person is reading to the assistant, and hands the facts
   await expect(opener(page)).toBeFocused();
 });
 
-test('the assistant opens in place: the facts rail gives way in the same frame, nothing slides, and its content fades in', async ({ page }) => {
+test('the assistant opens in place: the facts rail gives way in the same frame, its edge stays put, and its content slides in and out', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await openDocument(page, 'audit', 'Supplier audit 2026');
   await page.getByRole('tab', { name: /Pages/ }).click();
@@ -838,8 +839,19 @@ test('the assistant opens in place: the facts rail gives way in the same frame, 
   await expect.poll(() => dock(page).locator('[data-assistant]').first().evaluate((element) => Number(getComputedStyle(element).opacity))).toBe(1);
   await expect(facts).toBeHidden();
 
-  // Closing it brings the facts rail back.
+  // Closing it brings the facts rail back while a picture of the assistant, which nobody can use, slides out.
+  // It leaves from where it was, although the rail has already pushed it aside.
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, frames, options) {
+      if (this.matches('[data-assistant][inert]')) Object.assign(window, { leftFrom: this.getBoundingClientRect().right });
+      return animate.call(this, frames, options);
+    };
+  });
   await page.keyboard.press('Control+j');
+  await expect(page.locator('[data-assistant][inert]')).toHaveCount(1);
+  expect(await page.evaluate(() => (window as unknown as { leftFrom: number }).leftFrom)).toBe(page.viewportSize()!.width);
+  await expect(page.locator('[data-assistant][inert]')).toHaveCount(0);
   await expect(dock(page)).toBeHidden();
   await expect(facts).toBeVisible();
 });
@@ -864,4 +876,25 @@ test('a document page keeps one 24 px edge: the title, the tabs, the page list l
   const statusBox = (await status.boundingBox())!;
   expect(Math.round(statusBox.x - (titleBox.x + titleBox.width))).toBeGreaterThanOrEqual(16);
   expect(Math.round((await scope.boundingBox())!.x - (statusBox.x + statusBox.width))).toBeGreaterThanOrEqual(16);
+});
+
+test('the button that opens the assistant fades and keeps its place, and is out of reach while away', async ({ page }) => {
+  await openDocument(page, 'audit', 'Supplier audit 2026');
+  await settled(page);
+  const button = page.locator('button', { hasText: 'Ask about it' });
+  const look = () => button.evaluate((element) => {
+    const { opacity, visibility } = getComputedStyle(element.parentElement!);
+    return { opacity: Number(opacity), visibility, x: element.getBoundingClientRect().x };
+  });
+  const rest = await look();
+  expect(rest).toMatchObject({ opacity: 1, visibility: 'visible' });
+  await button.click();
+  const leaving = await look();
+  expect(leaving.visibility).toBe('visible');
+  expect(leaving.opacity).toBeGreaterThan(0);
+  await expect.poll(look).toEqual({ opacity: 0, visibility: 'hidden', x: rest.x });
+  await expect(page.getByRole('button', { name: /^Ask about it/ })).toHaveCount(0);
+  await page.keyboard.press('Control+j');
+  await expect.poll(look).toEqual(rest);
+  await expect(button).toBeFocused();
 });

@@ -19,19 +19,18 @@ import {
   Bot, CalendarDays, FileText, Folder, Keyboard, LogOut, MessageSquare, Pencil, Plug, Plus, Search, Settings, Shield,
   Sparkle, type LucideIcon,
 } from 'lucide-react';
-import { useState, type CSSProperties } from 'react';
+import { useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useLocation, useNavigate } from 'react-router';
 import { useStore } from 'zustand';
+import { Logo } from '../brand/Logo';
 import { conversationsKey, isRunning, projectsKey, type ChatRuns } from '../chat/runs';
 import type { Client, Conversation, Project } from '../platform/client';
 import type { WorkspaceIdentity } from '../platform/session';
 import type { Management } from './HistoryDialogs';
-import logo from './logo.webp';
 import { usePreferences } from './preferences';
 import { leaveHeld, useShell } from './store';
-
-const logoStyle: CSSProperties = { display: 'block', width: 'var(--spacing-7)', height: 'var(--spacing-7)' };
+import { useArrivals } from './entrance';
 
 export interface Section { id: string; path: string; label: string; icon: LucideIcon }
 
@@ -306,15 +305,17 @@ export function Sidebar({ client, runs, identity, sections, logOut, onManage }: 
     { label: t('signOut'), icon: LogOut, onClick: logOut },
   ];
 
+  const arrivals = useArrivals<HTMLElement>();
   return (
     <SideNav
+      ref={arrivals}
       aria-label={t('primaryNavigation')}
       collapsible={{ isCollapsed: !open, onCollapsedChange: (collapsed) => setOpen(!collapsed), hasButton: false }}
       resizable={{ defaultWidth: 288, minWidth: 240, maxWidth: 400, autoSaveId: 'kai.sidebar' }}
       header={(
         <SideNavHeading
           heading="kAI"
-          icon={<img src={logo} alt="" style={logoStyle} />}
+          icon={<Logo />}
           menu={(
             <NavHeadingMenu>
               <NavHeadingMenuItem label={t('settings')} icon={Settings} onClick={toSettings} />

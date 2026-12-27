@@ -73,24 +73,24 @@ export const kaiTheme = {
     "--text-display-3-size": "var(--font-size-3xl)",
     "--text-display-3-weight": "var(--font-weight-normal)",
     "--text-display-3-leading": "1.25",
-    "--duration-fast-min": "95ms",
-    "--duration-fast": "125ms",
-    "--duration-fast-max": "165ms",
-    "--duration-medium-min": "225ms",
-    "--duration-medium": "300ms",
-    "--duration-medium-max": "400ms",
-    "--duration-slow-min": "525ms",
-    "--duration-slow": "700ms",
-    "--duration-slow-max": "935ms",
-    "--_astryx-pre-tempo-duration-fast-min": "95ms",
-    "--_astryx-pre-tempo-duration-fast": "125ms",
-    "--_astryx-pre-tempo-duration-fast-max": "165ms",
-    "--_astryx-pre-tempo-duration-medium-min": "225ms",
-    "--_astryx-pre-tempo-duration-medium": "300ms",
-    "--_astryx-pre-tempo-duration-medium-max": "400ms",
-    "--_astryx-pre-tempo-duration-slow-min": "525ms",
-    "--_astryx-pre-tempo-duration-slow": "700ms",
-    "--_astryx-pre-tempo-duration-slow-max": "935ms",
+    "--duration-fast-min": "130ms",
+    "--duration-fast": "175ms",
+    "--duration-fast-max": "235ms",
+    "--duration-medium-min": "315ms",
+    "--duration-medium": "420ms",
+    "--duration-medium-max": "560ms",
+    "--duration-slow-min": "730ms",
+    "--duration-slow": "975ms",
+    "--duration-slow-max": "1300ms",
+    "--_astryx-pre-tempo-duration-fast-min": "130ms",
+    "--_astryx-pre-tempo-duration-fast": "175ms",
+    "--_astryx-pre-tempo-duration-fast-max": "235ms",
+    "--_astryx-pre-tempo-duration-medium-min": "315ms",
+    "--_astryx-pre-tempo-duration-medium": "420ms",
+    "--_astryx-pre-tempo-duration-medium-max": "560ms",
+    "--_astryx-pre-tempo-duration-slow-min": "730ms",
+    "--_astryx-pre-tempo-duration-slow": "975ms",
+    "--_astryx-pre-tempo-duration-slow-max": "1300ms",
     "--_astryx-motion-tempo": "1",
     "--font-family-body": "Figtree, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
     "--font-family-heading": "Figtree, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif",
@@ -414,6 +414,25 @@ export const kaiTheme = {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
       },
+      "base": {
+        "transition": "background-image 0.175s, background-color 0.175s, color 0.175s, opacity 0.175s, transform 0.175s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.35s cubic-bezier(0.34, 1.8, 0.64, 1)",
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px var(--color-overlay-hover)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 var(--color-overlay-hover)",
+          "transitionDuration": "0.12s"
+        }
+      },
+      "variant:secondary": {
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px var(--color-neutral)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 var(--color-neutral)",
+          "transitionDuration": "0.12s"
+        }
+      },
       "variant:primary": {
         "--color-neutral": "light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))",
         "--color-text-primary": "light-dark(var(--color-on-light), var(--color-on-dark))",
@@ -422,6 +441,13 @@ export const kaiTheme = {
         "backgroundImage": "radial-gradient(ellipse 22% 42% at 50% 112%, rgba(140, 190, 255, 0.85), transparent), linear-gradient(115deg, #2769f3 0%, #1b60f2 14%, #0c3bc2 30%, #2769f3 46%, #1b60f2 54%, #0c3bc2 70%, #2769f3 86%, #0c3bc2 100%)",
         "backgroundSize": "300% 100%",
         "animation": "silk-flow 2.4s ease-in-out infinite alternate paused",
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px color-mix(in srgb, #1b60f2 50%, transparent)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 color-mix(in srgb, #1b60f2 50%, transparent)",
+          "transitionDuration": "0.12s"
+        },
         ":not([aria-disabled=\"true\"]):hover": {
           "animationPlayState": "running"
         },
@@ -566,6 +592,18 @@ export const kaiTheme = {
         "--font-family-code": "var(--font-family-body)"
       }
     },
+    "tooltip": {
+      "base": {
+        "animationDelay": "0.4s",
+        "animationDuration": "0.4s"
+      }
+    },
+    "clickable-card": {
+      "variant:muted": {
+        "--color-overlay-hover": "light-dark(#0000000D, #ffffff24)",
+        "--color-overlay-pressed": "light-dark(#0000001A, #ffffff33)"
+      }
+    },
     "side-nav-item": {
       "selected": {
         "color": "var(--color-text-accent)",
@@ -640,9 +678,9 @@ export const kaiTheme = {
       }
     },
     "motion": {
-      "fast": 125,
-      "medium": 300,
-      "slow": 700,
+      "fast": 175,
+      "medium": 420,
+      "slow": 975,
       "ratio": 0.75
     }
   },

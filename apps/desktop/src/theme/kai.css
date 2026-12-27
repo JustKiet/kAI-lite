@@ -151,24 +151,24 @@
     --text-display-3-size: var(--font-size-3xl);
     --text-display-3-weight: var(--font-weight-normal);
     --text-display-3-leading: 1.25;
-    --duration-fast-min: 95ms;
-    --duration-fast: 125ms;
-    --duration-fast-max: 165ms;
-    --duration-medium-min: 225ms;
-    --duration-medium: 300ms;
-    --duration-medium-max: 400ms;
-    --duration-slow-min: 525ms;
-    --duration-slow: 700ms;
-    --duration-slow-max: 935ms;
-    --_astryx-pre-tempo-duration-fast-min: 95ms;
-    --_astryx-pre-tempo-duration-fast: 125ms;
-    --_astryx-pre-tempo-duration-fast-max: 165ms;
-    --_astryx-pre-tempo-duration-medium-min: 225ms;
-    --_astryx-pre-tempo-duration-medium: 300ms;
-    --_astryx-pre-tempo-duration-medium-max: 400ms;
-    --_astryx-pre-tempo-duration-slow-min: 525ms;
-    --_astryx-pre-tempo-duration-slow: 700ms;
-    --_astryx-pre-tempo-duration-slow-max: 935ms;
+    --duration-fast-min: 130ms;
+    --duration-fast: 175ms;
+    --duration-fast-max: 235ms;
+    --duration-medium-min: 315ms;
+    --duration-medium: 420ms;
+    --duration-medium-max: 560ms;
+    --duration-slow-min: 730ms;
+    --duration-slow: 975ms;
+    --duration-slow-max: 1300ms;
+    --_astryx-pre-tempo-duration-fast-min: 130ms;
+    --_astryx-pre-tempo-duration-fast: 175ms;
+    --_astryx-pre-tempo-duration-fast-max: 235ms;
+    --_astryx-pre-tempo-duration-medium-min: 315ms;
+    --_astryx-pre-tempo-duration-medium: 420ms;
+    --_astryx-pre-tempo-duration-medium-max: 560ms;
+    --_astryx-pre-tempo-duration-slow-min: 730ms;
+    --_astryx-pre-tempo-duration-slow: 975ms;
+    --_astryx-pre-tempo-duration-slow-max: 1300ms;
     --_astryx-motion-tempo: 1;
     --font-family-body: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     --font-family-heading: Figtree, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -508,6 +508,46 @@
     color: var(--color-on-error-muted);
   }
 
+  .astryx-button {
+    transition: background-image 0.175s, background-color 0.175s, color 0.175s, opacity 0.175s, transform 0.175s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.35s cubic-bezier(0.34, 1.8, 0.64, 1);
+  }
+
+  .astryx-button:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):hover {
+    box-shadow: 0 0 0 3px var(--color-overlay-hover);
+  }
+
+  @media not all and (pointer: coarse) {
+  .astryx-button:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):active {
+    box-shadow: 0 0 0 0 var(--color-overlay-hover);
+    transition-duration: 0.12s;
+  }
+  }
+
+  @media (pointer: coarse) {
+  .astryx-button:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])) {
+    box-shadow: 0 0 0 0 var(--color-overlay-hover);
+    transition-duration: 0.12s;
+  }
+  }
+
+  .astryx-button[data-variant="secondary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):hover {
+    box-shadow: 0 0 0 3px var(--color-neutral);
+  }
+
+  @media not all and (pointer: coarse) {
+  .astryx-button[data-variant="secondary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):active {
+    box-shadow: 0 0 0 0 var(--color-neutral);
+    transition-duration: 0.12s;
+  }
+  }
+
+  @media (pointer: coarse) {
+  .astryx-button[data-variant="secondary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])) {
+    box-shadow: 0 0 0 0 var(--color-neutral);
+    transition-duration: 0.12s;
+  }
+  }
+
   .astryx-button[data-variant="primary"] {
     --color-neutral: light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)));
     --color-text-primary: light-dark(var(--color-on-light), var(--color-on-dark));
@@ -516,6 +556,24 @@
     background-image: radial-gradient(ellipse 22% 42% at 50% 112%, rgba(140, 190, 255, 0.85), transparent), linear-gradient(115deg, #2769f3 0%, #1b60f2 14%, #0c3bc2 30%, #2769f3 46%, #1b60f2 54%, #0c3bc2 70%, #2769f3 86%, #0c3bc2 100%);
     background-size: 300% 100%;
     animation: silk-flow 2.4s ease-in-out infinite alternate paused;
+  }
+
+  .astryx-button[data-variant="primary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):hover {
+    box-shadow: 0 0 0 3px color-mix(in srgb, #1b60f2 50%, transparent);
+  }
+
+  @media not all and (pointer: coarse) {
+  .astryx-button[data-variant="primary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):active {
+    box-shadow: 0 0 0 0 color-mix(in srgb, #1b60f2 50%, transparent);
+    transition-duration: 0.12s;
+  }
+  }
+
+  @media (pointer: coarse) {
+  .astryx-button[data-variant="primary"]:not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *):is([data-astryx-press="on"], [data-astryx-press="on"] :where(:not([data-astryx-pressable], [data-astryx-press="on"] [data-astryx-pressable] *)), :where(:not([data-astryx-pressable])):has([data-astryx-press="on"])) {
+    box-shadow: 0 0 0 0 color-mix(in srgb, #1b60f2 50%, transparent);
+    transition-duration: 0.12s;
+  }
   }
 
   .astryx-button[data-variant="primary"]:not([aria-disabled="true"]):hover {
@@ -675,6 +733,16 @@
     --text-supporting-size: var(--font-size-base);
     --text-supporting-leading: 1.5;
     --font-family-code: var(--font-family-body);
+  }
+
+  .astryx-tooltip {
+    animation-delay: 0.4s;
+    animation-duration: 0.4s;
+  }
+
+  .astryx-clickable-card[data-variant="muted"] {
+    --color-overlay-hover: light-dark(#0000000D, #ffffff24);
+    --color-overlay-pressed: light-dark(#0000001A, #ffffff33);
   }
 
   .astryx-side-nav-item[data-selected="selected"] {
