@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { shellMessages } from '../src/shell/messages';
+import { settled } from './motion';
 
 test.use({ locale: 'en-US', viewport: { width: 1280, height: 820 } });
 
@@ -33,6 +34,7 @@ test('sets the card beside the silk panel, with the wordmark on the silk', async
   await open(page, { method: 'google' });
   for (const width of [960, 1280, 1920, 2560]) {
     await page.setViewportSize({ width, height: 820 });
+    await settled(page);
     const wordmark = (await page.getByRole('img', { name: 'kAI' }).boundingBox())!;
     const card = (await page.getByRole('main').boundingBox())!;
     const silk = (await page.locator('canvas').boundingBox())!;
@@ -76,6 +78,7 @@ test('opens with the next slogan and performs lines under it, while the card sta
   const slogan = page.getByText('Bring your messiest question.');
   await expect(slogan).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('kai.pitch'))).toBe('0');
+  await settled(page);
   const card = (await page.getByRole('main').boundingBox())!;
   expect(Math.abs(card.y + card.height / 2 - 410)).toBeLessThan(1);
   // Slogan and line share the card's edges.

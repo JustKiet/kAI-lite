@@ -126,6 +126,31 @@ test('the chat panel slides in from the right, its content enters when the file 
   await expect(page.locator('[inert][aria-hidden="true"]').filter({ hasText: 'report.html' })).toHaveCount(0);
 });
 
+test('signing in lifts the sign-in page off the app, which is ready under it', async ({ page }) => {
+  await adminFixture(page, {});
+  await page.goto('/#/admin/org/groups');
+  await expect(page.getByRole('button', { name: 'Sign in with your browser' })).toBeVisible();
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (this: Element, frames, options) {
+      const animation = animate.call(this, frames, options);
+      if ((frames as Keyframe[])[1].transform === 'translateY(-100%)') {
+        animation.pause();
+        Object.assign(window, { curtain: animation });
+      }
+      return animation;
+    };
+  });
+  await page.getByRole('button', { name: 'Sign in with your browser' }).click();
+  // Held at its start, the page covers the app but is already out of reach, and the app can be used.
+  const curtain = page.locator('[inert]').filter({ has: page.locator('canvas') });
+  await expect(curtain).toHaveCount(1);
+  await expect(page.getByRole('heading', { level: 1, name: 'Northwind' })).toBeVisible();
+  await expect(page.getByRole('main')).toHaveCount(1);
+  await page.evaluate(() => (window as unknown as { curtain: Animation }).curtain.play());
+  await expect(curtain).toHaveCount(0);
+});
+
 test('rows follow one after another', async ({ page }) => {
   await adminFixture(page, {});
   await open(page, '/admin/org/members');

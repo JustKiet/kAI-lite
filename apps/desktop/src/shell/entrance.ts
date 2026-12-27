@@ -137,6 +137,24 @@ export function endPanel(panel: HTMLElement | null) {
   };
 }
 
+/** The sign-in page: its silk slides in from the left, then the wordmark on it and the card beside it rise into place. */
+export function enterSignIn({ silk, wordmark, card }: Record<'silk' | 'wordmark' | 'card', Element | null>) {
+  if (reducedMotion()) return;
+  for (const part of [silk, wordmark, card]) if (part) settle(part);
+  if (silk) slide(silk, 'start');
+  if (card) rise(card, 120);
+  if (wordmark) rise(wordmark, 240);
+}
+
+/** The sign-in page lifts away like a curtain, off the app that is already there. Calls `done` once it is gone. */
+export function liftAway(page: Element, done: () => void) {
+  if (reducedMotion()) { done(); return undefined; }
+  const lift = page.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }],
+    { ...timing, duration: 800, easing: 'cubic-bezier(0.6, 0, 0.2, 1)', fill: 'forwards' });
+  lift.onfinish = done;
+  return () => { lift.onfinish = null; lift.cancel(); };
+}
+
 /** For a page: it enters when it appears, and so does what loads in it later. */
 export function usePageEntrance<T extends HTMLElement>() {
   const ref = useRef<T>(null);

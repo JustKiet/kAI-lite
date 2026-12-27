@@ -70,6 +70,10 @@ export function App() {
     return () => { active = false; };
   }, [recall]);
 
+  const [gateShown, setGateShown] = useState(true);
+  const gateLeft = useCallback(() => setGateShown(false), []);
+  useEffect(() => { if (!identity) setGateShown(true); }, [identity]);
+
   const updateIdentity = useCallback((access: Access) => {
     setIdentity((current) => current?.profile.id === access.profile.id ? identityOf(access) : current);
   }, []);
@@ -117,10 +121,12 @@ export function App() {
   return (
     <AstryxProviders locale={locale}>
       <IntlProvider locale={locale} defaultLocale="en" messages={appMessages(locale)}>
-        {identity ? (
+        {identity && (
           <Workspace key={identity.profile.id} identity={identity} update={updateIdentity} loseAccess={loseAccess} logOut={logOut} />
-        ) : (
-          <Gate status={status} error={error} logIn={logIn} desktop={desktop} method={method} remembered={remembered} />
+        )}
+        {/* It stays until it has lifted off the app, and keeps saying "Signing in…" on the way. */}
+        {(!identity || gateShown) && (
+          <Gate leaving={Boolean(identity)} onLeft={gateLeft} status={identity ? 'resuming' : status} error={error} logIn={logIn} desktop={desktop} method={method} remembered={remembered} />
         )}
       </IntlProvider>
     </AstryxProviders>

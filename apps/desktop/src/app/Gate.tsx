@@ -8,11 +8,13 @@ import { HStack, VStack } from '@astryxdesign/core/Stack';
 import { Grid } from '@astryxdesign/core/Grid';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Globe, KeyRound } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { useIntl } from 'react-intl';
 import { Silk } from '../brand/Silk';
 import { useSmoothCorners } from '../brand/smoothCorners';
 import { Wordmark } from '../brand/Wordmark';
+import { Appear } from '../shell/Appear';
+import { enterSignIn, liftAway, useEntrance } from '../shell/entrance';
 import type { SignInMethod } from '../platform/session';
 import googleMark from './google.svg';
 import { Pitch } from './Pitch';
@@ -21,9 +23,11 @@ export type GateStatus = 'loading' | 'idle' | 'resuming' | 'signingIn' | 'signin
 
 /** Silk in the kAI cobalt: a rounded panel on the left, or the whole of a narrow window. */
 const silkStyle: CSSProperties = { position: 'relative' };
-const wordmarkStyle: CSSProperties = {
-  position: 'absolute', insetInlineStart: 'var(--spacing-12)', insetBlockEnd: 'var(--spacing-12)', maxWidth: 240,
+const wordmarkPlace: CSSProperties = {
+  position: 'absolute', width: '28%', insetInlineStart: 'var(--spacing-12)', insetBlockEnd: 'var(--spacing-12)', maxWidth: 240,
 };
+/** Over the app while it lifts away. */
+const leavingStyle: CSSProperties = { position: 'fixed', inset: 0, zIndex: 1 };
 /** Above the silk in a narrow window, where the card floats on it. The pitch hangs from it and is sized by its width. */
 const aboveStyle: CSSProperties = { position: 'relative', containerType: 'inline-size' };
 const cardStyle = {
@@ -65,10 +69,13 @@ const errorMessages: Record<string, string> = {
  * Full-page states before the app: loading, signing in, error, removed and no access. None is blank. The sign-in card
  * floats on the page beside a rounded panel of silk. A narrow window has only the card, on the silk.
  */
-export function Gate({ status, error, logIn, desktop, method, remembered }: {
+export function Gate({ status, error, logIn, desktop, method, remembered, leaving, onLeft }: {
   status: GateStatus; error: unknown; logIn: (another?: boolean) => void; desktop: boolean; method?: SignInMethod;
   /** The name of the account that can continue. */
   remembered?: string;
+  /** Someone is signed in: this lifts away off the app, and says when it has. */
+  leaving: boolean;
+  onLeft: () => void;
 }) {
   const intl = useIntl();
   const t = (id: string) => intl.formatMessage({ id });
@@ -76,6 +83,7 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
   const roomy = useMediaQuery('(min-width: 1200px) and (min-height: 760px)', true);
   const card = useSmoothCorners<HTMLDivElement>(cardRadius);
   const silkPanel = useSmoothCorners<HTMLDivElement>(silkRadius);
+  const page = useRef<HTMLDivElement>(null);
   const code = error == null ? undefined : String(error);
   const signingIn = status === 'signingIn';
   const busy = signingIn || status === 'resuming';
@@ -99,11 +107,22 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
   else if (busy) label = t('gate.signingIn');
   const body = remembered ? 'gate.welcomeBackBody' : 'gate.welcomeBody';
 
+  // What changes on the card while it stays enters: another title, an error, the buttons once they can be used.
+  const words = useEntrance<HTMLDivElement>(`${title} ${code}`);
+  const actions = useEntrance<HTMLDivElement>(String(checking));
+  const silkPart = useRef<HTMLDivElement>(null);
+  const wordmark = useRef<HTMLDivElement>(null);
+  const cardPart = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    enterSignIn({ silk: silkPart.current, wordmark: wordmark.current, card: cardPart.current });
+  }, []);
+  useLayoutEffect(() => (leaving && page.current ? liftAway(page.current, onLeft) : undefined), [leaving, onLeft]);
+
   const signIn = (
-    <VStack role="main" {...(wide ? wideSize : centredSize)} style={aboveStyle}>
+    <VStack ref={cardPart} role="main" {...(wide ? wideSize : centredSize)} style={aboveStyle}>
       {wide && roomy && <Pitch />}
       <VStack ref={card} gap={wide ? 10 : 8} hAlign="stretch" vAlign="center" style={wide ? wideCardStyle : cardStyle}>
-        <VStack gap={8} hAlign="stretch">
+        <VStack ref={words} gap={8} hAlign="stretch">
           {!wide && <Wordmark width={30} />}
           <VStack gap={2}>
             <Heading level={1} type={wide ? 'display-1' : undefined}>{title}</Heading>
@@ -124,7 +143,7 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
             />
           )}
         </VStack>
-        <VStack gap={8} hAlign="stretch">
+        <VStack ref={actions} gap={8} hAlign="stretch">
           {desktop && !checking && (
             <VStack gap={3} hAlign="stretch">
               <Button
@@ -136,8 +155,10 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
                 isLoading={busy}
                 onClick={() => logIn()}
               />
-              {remembered && !busy && (
-                <Button label={t('gate.anotherAccount')} variant="ghost" size="lg" width="100%" onClick={() => logIn(true)} />
+              {remembered && !signingIn && (
+                <Appear shown={!busy}>
+                  <Button label={t('gate.anotherAccount')} variant="ghost" size="lg" width="100%" onClick={() => logIn(true)} />
+                </Appear>
               )}
               {signingIn && <Text color="secondary" role="status">{t('openingBrowser')}</Text>}
             </VStack>
@@ -148,14 +169,21 @@ export function Gate({ status, error, logIn, desktop, method, remembered }: {
     </VStack>
   );
 
-  if (!wide) return <Center axis="both" padding={6} height="100%" style={silkStyle}><Silk />{signIn}</Center>;
   return (
-    <Grid columns={2} height="100%" style={pageStyle}>
-      <VStack ref={silkPanel} height="100%" style={silkStyle}>
-        <Silk />
-        <Wordmark color="white" width="28%" style={wordmarkStyle} />
-      </VStack>
-      <VStack vAlign="center" hAlign="center" height="100%">{signIn}</VStack>
-    </Grid>
+    <VStack ref={page} height="100%" style={leaving ? leavingStyle : undefined} inert={leaving} aria-hidden={leaving || undefined}>
+      {wide ? (
+        <Grid columns={2} height="100%" style={pageStyle}>
+          <VStack ref={silkPart} height="100%">
+            <VStack ref={silkPanel} height="100%" style={silkStyle}>
+              <Silk />
+              <VStack ref={wordmark} style={wordmarkPlace}><Wordmark color="white" width="100%" /></VStack>
+            </VStack>
+          </VStack>
+          <VStack vAlign="center" hAlign="center" height="100%">{signIn}</VStack>
+        </Grid>
+      ) : (
+        <Center axis="both" padding={6} height="100%" style={silkStyle}><Silk />{signIn}</Center>
+      )}
+    </VStack>
   );
 }
