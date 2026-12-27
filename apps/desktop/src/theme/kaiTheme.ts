@@ -63,6 +63,21 @@ const spaceOnEightGrid = {
 } as const;
 
 /**
+ * The sign-in silk as a fill for primary buttons: deep and bright folds of cobalt three times as wide as the button, and
+ * a glow along its lower edge. Both flow (`silk-flow` in app.css) for as long as the pointer rests on the button or
+ * the button is busy, and stop where they are after. White text keeps 4.5:1 on the lightest fold; the brighter glow stays below it.
+ */
+const cobalt = { fold: '#0c3bc2', silk: '#1b60f2', sheen: '#2769f3', glow: 'rgba(140, 190, 255, 0.85)' };
+const silkFill = {
+  backgroundImage: [
+    `radial-gradient(ellipse 22% 42% at 50% 112%, ${cobalt.glow}, transparent)`,
+    `linear-gradient(115deg, ${cobalt.sheen} 0%, ${cobalt.silk} 14%, ${cobalt.fold} 30%, ${cobalt.sheen} 46%, ${cobalt.silk} 54%, ${cobalt.fold} 70%, ${cobalt.sheen} 86%, ${cobalt.fold} 100%)`,
+  ].join(', '),
+  backgroundSize: '300% 100%',
+  animation: 'silk-flow 2.4s ease-in-out infinite alternate paused',
+};
+
+/**
  * The kAI Desktop theme: Astryx's neutral theme with a cobalt accent for vibrance (2026-12-21). The accent drives
  * primary buttons, focus rings, accent text and icons, and accent-tinted highlights; everything else stays neutral.
  * Fills use stops that keep white text at 4.5:1 or better: blue.light[40] is about 6.4:1, and blue.light[50] in
@@ -114,6 +129,11 @@ export const kaiTheme = defineTheme({
         '--color-neutral': 'light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))',
         '--color-text-primary': 'light-dark(var(--color-on-light), var(--color-on-dark))',
         '--color-border-emphasized': 'light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))',
+        // Every state wears the silk. Disabled, Astryx fades it and it stays still; busy, it flows by itself.
+        backgroundColor: cobalt.silk,
+        ...silkFill,
+        ':not([aria-disabled="true"]):hover': { animationPlayState: 'running' },
+        ':is([aria-busy="true"])': { animationPlayState: 'running' },
       },
     },
     // The current page in the sidebar is the app's main highlight: cobalt text and icon on the accent tint.

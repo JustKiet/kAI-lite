@@ -7,7 +7,6 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Kbd } from '@astryxdesign/core/Kbd';
 import { MoreMenu } from '@astryxdesign/core/MoreMenu';
-import { NavIcon } from '@astryxdesign/core/NavIcon';
 import { NavHeadingMenu, NavHeadingMenuItem } from '@astryxdesign/core/NavMenu';
 import {
   SideNav, SideNavCollapseButton, SideNavHeading, SideNavItem, SideNavSection, useSideNavCollapse,
@@ -18,9 +17,9 @@ import { Text } from '@astryxdesign/core/Text';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bot, CalendarDays, FileText, Folder, Keyboard, LogOut, MessageSquare, Pencil, Plug, Plus, Search, Settings, Shield,
-  Sparkle, Sparkles, type LucideIcon,
+  Sparkle, type LucideIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useIntl } from 'react-intl';
 import { useLocation, useNavigate } from 'react-router';
 import { useStore } from 'zustand';
@@ -28,8 +27,11 @@ import { conversationsKey, isRunning, projectsKey, type ChatRuns } from '../chat
 import type { Client, Conversation, Project } from '../platform/client';
 import type { WorkspaceIdentity } from '../platform/session';
 import type { Management } from './HistoryDialogs';
+import logo from './logo.webp';
 import { usePreferences } from './preferences';
 import { leaveHeld, useShell } from './store';
+
+const logoStyle: CSSProperties = { display: 'block', width: 'var(--spacing-7)', height: 'var(--spacing-7)' };
 
 export interface Section { id: string; path: string; label: string; icon: LucideIcon }
 
@@ -292,7 +294,6 @@ export function Sidebar({ client, runs, identity, sections, logOut, onManage }: 
   const open = usePreferences((state) => state.sidebarOpen);
   const setOpen = usePreferences((state) => state.setSidebarOpen);
 
-  const org = identity.scopes.scopes?.find((scope) => scope.scope_type === 'ORG')?.label || 'kAI';
   const activeSection = sections.find((section) => pathname === section.path || pathname.startsWith(`${section.path}/`))?.id;
   const admin = sections.find((section) => section.id === 'admin');
 
@@ -312,8 +313,8 @@ export function Sidebar({ client, runs, identity, sections, logOut, onManage }: 
       resizable={{ defaultWidth: 288, minWidth: 240, maxWidth: 400, autoSaveId: 'kai.sidebar' }}
       header={(
         <SideNavHeading
-          heading={org}
-          icon={<NavIcon icon={<Icon icon={Sparkles} size="sm" />} />}
+          heading="kAI"
+          icon={<img src={logo} alt="" style={logoStyle} />}
           menu={(
             <NavHeadingMenu>
               <NavHeadingMenuItem label={t('settings')} icon={Settings} onClick={toSettings} />

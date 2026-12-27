@@ -49,6 +49,9 @@ func (s *server) exchange(r *http.Request) (response, error) {
 	if err != nil {
 		return response{}, err
 	}
+	if err = syncGoogleProfile(ctx, tx, id, google); err != nil {
+		return response{}, err
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM refresh_sessions WHERE expires_at<=now()"); err != nil {
 		return response{}, err
 	}
@@ -105,11 +108,30 @@ func (s *server) link(ctx context.Context, tx *transaction, g auth.GoogleIdentit
 	return target, nil
 }
 
-func (s *server) enroll(ctx context.Context, tx *transaction, g auth.GoogleIdentity) (string, error) {
+// googleEmail returns the normalized address when Google is authoritative for
+// it. For third-party mailboxes Google may have verified ownership only when
+// the Google account was created.
+func googleEmail(g auth.GoogleIdentity) (string, bool) {
 	email := strings.ToLower(strings.TrimSpace(g.Email))
-	// For third-party mailboxes Google may have verified ownership only
-	// when the Google account was created.
-	if !emailPattern.MatchString(email) || (!strings.HasSuffix(email, "@gmail.com") && g.HostedDomain == "") {
+	return email, emailPattern.MatchString(email) && (strings.HasSuffix(email, "@gmail.com") || g.HostedDomain != "")
+}
+
+// syncGoogleProfile keeps the username and email of a linked account equal to
+// Google's. A display name the person already has stays. An address another
+// account holds is left alone, so sign-in still works.
+func syncGoogleProfile(ctx context.Context, tx *transaction, id string, g auth.GoogleIdentity) error {
+	email, ok := googleEmail(g)
+	if !ok {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE users SET username=$2,email=$2,full_name=COALESCE(full_name,NULLIF($3,''))
+ WHERE id=$1 AND NOT EXISTS(SELECT FROM users WHERE lower(email)=$2 AND id<>$1)`, id, email, g.Name)
+	return err
+}
+
+func (s *server) enroll(ctx context.Context, tx *transaction, g auth.GoogleIdentity) (string, error) {
+	email, ok := googleEmail(g)
+	if !ok {
 		return "", denied
 	}
 	var exists, invited, hasAdmin bool
