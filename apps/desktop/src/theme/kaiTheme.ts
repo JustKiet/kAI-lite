@@ -79,6 +79,16 @@ const silkFill = {
 };
 
 /**
+ * A button's edge springs out around its label under the pointer, in the button's own colour, and snaps back when
+ * pressed. The label never changes size. Joined buttons and a button whose menu is open keep their edge.
+ */
+const canGrow = ':not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *)';
+const edge = (color: string) => ({
+  [`${canGrow}:hover`]: { boxShadow: `0 0 0 3px ${color}` },
+  [`${canGrow}:active`]: { boxShadow: `0 0 0 0 ${color}`, transitionDuration: '0.08s' },
+});
+
+/**
  * The kAI Desktop theme: Astryx's neutral theme with a cobalt accent for vibrance (2026-12-21). The accent drives
  * primary buttons, focus rings, accent text and icons, and accent-tinted highlights; everything else stays neutral.
  * Fills use stops that keep white text at 4.5:1 or better: blue.light[40] is about 6.4:1, and blue.light[50] in
@@ -125,7 +135,25 @@ export const kaiTheme = defineTheme({
     // Key caps inside a primary button: white caps with dark labels in light mode, and in dark mode the same dark caps
     // with light labels as everywhere else (the sidebar's 10% white over the page colour, made solid so cobalt does not
     // show through). The button's own label keeps its on-accent colour in both.
+    // Tooltips wait longer and fade in slower (user, 2026-12-28). Astryx opens them after 200ms and has no setting for
+    // all of them; its fade keeps them invisible until it starts, so this delay adds to that: 0.6s of hovering in all.
+    tooltip: {
+      base: { animationDelay: '0.4s', animationDuration: '0.35s' },
+    },
+    // Muted cards (sources, files, suggestions) in dark mode: Astryx's 5% white made a hovered card exactly the colour of
+    // the page around it (user, 2026-12-28: "should be lighter"). It now ends up clearly lighter than the page.
+    'clickable-card': {
+      'variant:muted': {
+        '--color-overlay-hover': 'light-dark(#0000000D, #ffffff24)',
+        '--color-overlay-pressed': 'light-dark(#0000001A, #ffffff33)',
+      },
+    },
     button: {
+      base: {
+        transition: 'background-image 0.125s, background-color 0.125s, color 0.125s, opacity 0.125s, transform 0.125s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.28s cubic-bezier(0.34, 1.8, 0.64, 1)',
+        ...edge('var(--color-overlay-hover)'),
+      },
+      'variant:secondary': edge('var(--color-neutral)'),
       'variant:primary': {
         '--color-neutral': 'light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))',
         '--color-text-primary': 'light-dark(var(--color-on-light), var(--color-on-dark))',
@@ -133,6 +161,7 @@ export const kaiTheme = defineTheme({
         // Every state wears the silk. Disabled, Astryx fades it and it stays still; busy, it flows by itself.
         backgroundColor: base,
         ...silkFill,
+        ...edge(`color-mix(in srgb, ${base} 50%, transparent)`),
         ':not([aria-disabled="true"]):hover': { animationPlayState: 'running' },
         ':is([aria-busy="true"])': { animationPlayState: 'running' },
       },

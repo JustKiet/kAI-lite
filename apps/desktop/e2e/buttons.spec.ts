@@ -63,3 +63,19 @@ test('wears the silk faded and still when disabled, and flowing when busy', asyn
   await page.mouse.move(0, 0);
   expect((await flow(page)).state).toBe('running');
 });
+
+test('grows its edge under the pointer without resizing the label, and not when disabled', async ({ page }) => {
+  await open(page);
+  const button = primary(page).last();
+  const look = () => button.evaluate((element) => {
+    const label = document.createRange();
+    label.selectNodeContents(element);
+    return { edge: getComputedStyle(element).boxShadow, label: label.getBoundingClientRect().width };
+  });
+  const rest = await look();
+  await button.hover();
+  await expect.poll(async () => (await look()).edge).toContain('0px 0px 0px 3px');
+  expect((await look()).label).toBe(rest.label);
+  await button.evaluate((element) => element.setAttribute('aria-disabled', 'true'));
+  await expect.poll(async () => (await look()).edge).not.toContain('3px');
+});

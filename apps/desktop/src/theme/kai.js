@@ -414,6 +414,25 @@ export const kaiTheme = {
         "backgroundColor": "var(--color-error-muted)",
         "color": "var(--color-on-error-muted)"
       },
+      "base": {
+        "transition": "background-image 0.125s, background-color 0.125s, color 0.125s, opacity 0.125s, transform 0.125s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.28s cubic-bezier(0.34, 1.8, 0.64, 1)",
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px var(--color-overlay-hover)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 var(--color-overlay-hover)",
+          "transitionDuration": "0.08s"
+        }
+      },
+      "variant:secondary": {
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px var(--color-neutral)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 var(--color-neutral)",
+          "transitionDuration": "0.08s"
+        }
+      },
       "variant:primary": {
         "--color-neutral": "light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))",
         "--color-text-primary": "light-dark(var(--color-on-light), var(--color-on-dark))",
@@ -422,6 +441,13 @@ export const kaiTheme = {
         "backgroundImage": "radial-gradient(ellipse 22% 42% at 50% 112%, rgba(140, 190, 255, 0.85), transparent), linear-gradient(115deg, #2769f3 0%, #1b60f2 14%, #0c3bc2 30%, #2769f3 46%, #1b60f2 54%, #0c3bc2 70%, #2769f3 86%, #0c3bc2 100%)",
         "backgroundSize": "300% 100%",
         "animation": "silk-flow 2.4s ease-in-out infinite alternate paused",
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):hover": {
+          "boxShadow": "0 0 0 3px color-mix(in srgb, #1b60f2 50%, transparent)"
+        },
+        ":not([aria-disabled=\"true\"], [aria-haspopup][aria-expanded=\"true\"], [role=\"group\"] *):active": {
+          "boxShadow": "0 0 0 0 color-mix(in srgb, #1b60f2 50%, transparent)",
+          "transitionDuration": "0.08s"
+        },
         ":not([aria-disabled=\"true\"]):hover": {
           "animationPlayState": "running"
         },
@@ -564,6 +590,18 @@ export const kaiTheme = {
         "--text-supporting-size": "var(--font-size-base)",
         "--text-supporting-leading": "1.5",
         "--font-family-code": "var(--font-family-body)"
+      }
+    },
+    "tooltip": {
+      "base": {
+        "animationDelay": "0.4s",
+        "animationDuration": "0.35s"
+      }
+    },
+    "clickable-card": {
+      "variant:muted": {
+        "--color-overlay-hover": "light-dark(#0000000D, #ffffff24)",
+        "--color-overlay-pressed": "light-dark(#0000001A, #ffffff33)"
       }
     },
     "side-nav-item": {
