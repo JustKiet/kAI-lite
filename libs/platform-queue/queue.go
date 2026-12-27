@@ -28,8 +28,32 @@ type Client struct {
 	JS   jetstream.JetStream
 }
 
-func OpenFromEnv(role string, options ...nats.Option) (*Client, error) {
-	return Open(os.Getenv("NATS_URL"), os.Getenv("NATS_USER"), os.Getenv("NATS_PASSWORD"), role, options...)
+type Publisher interface {
+	VerifyQueue(context.Context, string) error
+	Publish(context.Context, string, string, []byte) error
+}
+
+type Delivery interface {
+	Data() []byte
+	Ack(context.Context) error
+	Reject(context.Context, string) error
+}
+
+type Broker interface {
+	Publisher
+	ConsumeOrdered(ctx context.Context, queue, dead string, handle func(Delivery) error) error
+	Close()
+}
+
+func OpenFromEnv(role string) (Broker, error) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("QUEUE_PROVIDER"))) {
+	case "", "nats":
+		return Open(os.Getenv("NATS_URL"), os.Getenv("NATS_USER"), os.Getenv("NATS_PASSWORD"), role, nats.RetryOnFailedConnect(true))
+	case "rabbitmq":
+		return newRabbit(os.Getenv("RABBITMQ_URL"))
+	default:
+		return nil, errors.New("QUEUE_PROVIDER must be nats or rabbitmq")
+	}
 }
 
 func Open(address, user, password, role string, options ...nats.Option) (*Client, error) {
@@ -78,7 +102,7 @@ func ValidateNames(names ...string) error {
 	used := make(map[string]bool)
 	for _, name := range names {
 		if !queueName.MatchString(name) || used[name] {
-			return fmt.Errorf("JetStream queue and stream names must be distinct and use letters, digits, underscores or hyphens: %q", name)
+			return fmt.Errorf("queue names must be distinct and use letters, digits, underscores or hyphens: %q", name)
 		}
 		used[name] = true
 	}
@@ -132,7 +156,7 @@ func (c *Client) publish(ctx context.Context, stream, subject, id string, body [
 // RejectsPublish reports broker responses that definitively refused the message.
 // A lost confirmation is ambiguous and does not turn into a failed run here.
 func RejectsPublish(err error) bool {
-	if errors.Is(err, jetstream.ErrNoStreamResponse) || errors.Is(err, nats.ErrMaxPayload) {
+	if errors.Is(err, errUnroutable) || errors.Is(err, jetstream.ErrNoStreamResponse) || errors.Is(err, nats.ErrMaxPayload) {
 		return true
 	}
 	var apiError *jetstream.APIError
@@ -165,5 +189,49 @@ func KeepAlive(ctx context.Context, msg jetstream.Msg) func() {
 	return func() {
 		cancel()
 		<-done
+	}
+}
+
+type natsDelivery struct {
+	msg         jetstream.Msg
+	client      *Client
+	queue, dead string
+}
+
+func (d natsDelivery) Data() []byte                  { return d.msg.Data() }
+func (d natsDelivery) Ack(ctx context.Context) error { return d.msg.DoubleAck(ctx) }
+func (d natsDelivery) Reject(ctx context.Context, reason string) error {
+	return d.client.DeadLetter(ctx, d.dead, d.queue, d.msg, reason)
+}
+func (c *Client) ConsumeOrdered(ctx context.Context, queue, dead string, handle func(Delivery) error) error {
+	startup, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	consumer, err := c.JS.Consumer(startup, queue, ConsumerName)
+	if err != nil {
+		return err
+	}
+	config := consumer.CachedInfo().Config
+	if config.AckPolicy != jetstream.AckExplicitPolicy || config.MaxAckPending != 1 ||
+		config.FilterSubject != Subject(queue) ||
+		config.AckWait != AckWait || config.MaxDeliver != -1 {
+		return errors.New("checkpoint consumer must use the provisioned ordered work queue settings")
+	}
+	messages, err := consumer.Messages(jetstream.PullMaxMessages(1))
+	if err != nil {
+		return err
+	}
+	defer messages.Stop()
+
+	for {
+		delivery, err := messages.Next(jetstream.NextContext(ctx))
+		if err != nil {
+			return err
+		}
+		if err := func() error {
+			defer KeepAlive(ctx, delivery)()
+			return handle(natsDelivery{delivery, c, queue, dead})
+		}(); err != nil {
+			return err
+		}
 	}
 }

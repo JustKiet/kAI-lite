@@ -13,7 +13,7 @@ from agent_worker.ports.checkpoint import CheckpointDeliveryError, CheckpointPub
 from agent_worker.ports.events import EventPublisherPort
 from agent_worker.ports.history import ConversationHistoryPort
 from agent_worker.services.agent_service import AgentService
-from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.queue_sandbox_cleanup import SandboxCleanupConsumer
 from agent_worker.adapters.redis_run_claims import RedisRunClaims
 from agent_worker.types import (
     CheckpointEnvelope,
@@ -170,7 +170,7 @@ class AgentWorker:
 
     async def run(self) -> None:
         if self._broker is None:
-            raise RuntimeError("JetStream broker is required")
+            raise RuntimeError("Queue broker is required")
         if self._cancellations is not None:
             self._cancel_listener = asyncio.create_task(self._listen_for_cancellations())
         if self._sandbox_cleanup is not None:

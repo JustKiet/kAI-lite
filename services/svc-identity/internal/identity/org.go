@@ -238,6 +238,9 @@ func (s *server) setMemberStatus(active bool) handler {
 					SetStatus("deactivated").SetDeactivatedAt(time.Now()).SetDeactivatedBy(p.UserID).Exec(ctx)
 			}
 			if err == nil {
+				_, err = tx.ExecContext(ctx, "DELETE FROM refresh_sessions WHERE user_id=$1", id)
+			}
+			if err == nil {
 				_, err = q.ent.GroupMembership.Delete().Where(groupmembership.UserIDEQ(id)).Exec(ctx)
 			}
 		}

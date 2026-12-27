@@ -1,13 +1,13 @@
 """Dependency-injection container."""
 
 from dependency_injector import containers, providers
-from kai_queue import Broker
+from kai_queue import create_broker
 
 from knowledge_service.adapters.extractor import MarkItDownExtractor
 from knowledge_service.adapters.ocr import build_ocr
 from knowledge_service.adapters.http_scope_access import HttpScopeAccess
 from knowledge_service.adapters.litellm_models import LiteLLMEmbedder, LiteLLMSummarizer, build_client
-from knowledge_service.adapters.jetstream_ingestion import IngestionConsumer, JetStreamIngestionQueue
+from knowledge_service.adapters.queue_ingestion import IngestionConsumer, BrokerIngestionQueue
 from knowledge_service.adapters.s3_storage import S3ObjectStorage
 from knowledge_service.adapters.sqlalchemy_repositories import (
     SQLAlchemyDocumentRepository,
@@ -46,8 +46,8 @@ class Container(containers.DeclarativeContainer):
     ocr = providers.Singleton(build_ocr, st.OCR_ENGINE)
     extractor = providers.Singleton(MarkItDownExtractor, ocr=ocr)
     scope_access = providers.Singleton(HttpScopeAccess, identity=identity)
-    broker = providers.Singleton(Broker, st.NATS_URL, st.NATS_USER, st.NATS_PASSWORD, "knowledge")
-    ingestion_queue = providers.Singleton(JetStreamIngestionQueue, broker=broker)
+    broker = providers.Singleton(create_broker, st, "knowledge")
+    ingestion_queue = providers.Singleton(BrokerIngestionQueue, broker=broker)
 
     document_service = providers.Factory(
         DocumentService, documents=document_repository, jobs=job_repository, storage=storage, embedder=embedder

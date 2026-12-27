@@ -12,7 +12,7 @@ import (
 )
 
 type Broker struct {
-	Client          *platformqueue.Client
+	Client          platformqueue.Publisher
 	WorkerQueue     string
 	CheckpointQueue string
 }

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"database/sql"
@@ -258,4 +259,38 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 	call("POST", "/org/members/"+memberID+"/reactivate", admin, "", "", 200)
 	call("POST", "/me/sync", member, "", "", 200)
 	call("GET", path, "", service, "", 200)
+
+	t.Run("Google linking and single-use refresh", func(t *testing.T) {
+		c := sessionConfig(t)
+		c.LegacyJWKS = jwks.URL
+		v, sessions, err := ConfigureSessions(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sessions.google = func(_ context.Context, sub string) (auth.GoogleIdentity, error) {
+			return auth.GoogleIdentity{RegisteredClaims: jwt.RegisteredClaims{Subject: sub, Issuer: auth.GoogleIssuer}, Verified: true, HostedDomain: "example.test", Email: "admin@example.test"}, nil
+		}
+		app = NewHandler(db, v, signer, Config{Sessions: sessions, InitialAdminEmail: "admin@example.test"}, slog.Default())
+		const body = `{"id_token":"google-id"}`
+		call("POST", "/auth/google", "", "", body, 403)
+		sessions.links = map[string]string{"google-id": adminID}
+		pair := call("POST", "/auth/google", "", "", body, 200)
+		sessions.links = nil
+		if pair["expires_in"] != float64(900) {
+			t.Fatal("unexpected lifetime")
+		}
+		call("POST", "/auth/google", "", "", body, 200)
+		call("POST", "/auth/google", member, "", body, 403)
+		call("POST", "/auth/google", admin, "", `{"id_token":"other"}`, 403)
+		call("POST", "/auth/google", member, "", `{"id_token":"member"}`, 200)
+		refresh := `{"refresh_token":"` + id(pair, "refresh_token") + `"}`
+		next := call("POST", "/auth/refresh", "", "", refresh, 200)
+		call("POST", "/auth/refresh", "", "", refresh, 401)
+		if id(next, "refresh_token") == id(pair, "refresh_token") {
+			t.Fatal("refresh token reused")
+		}
+		if id(call("POST", "/me/sync", id(next, "access_token"), "", "", 200), "id") != adminID {
+			t.Fatal("lost existing user")
+		}
+	})
 }

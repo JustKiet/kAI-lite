@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from knowledge_service.adapters.jetstream_ingestion import IngestionConsumer
+from knowledge_service.adapters.queue_ingestion import IngestionConsumer
 from knowledge_service.types import JobStatus
 
 DOC = b"# Quarterly plan\n\nRevenue targets for the northern region.\n\n## Hiring\n\nTwo engineers in Hanoi."

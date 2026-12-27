@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 ProcessJob = Callable[[str], Awaitable[bool]]
 
 
-class JetStreamIngestionQueue(IngestionQueuePort):
+class BrokerIngestionQueue(IngestionQueuePort):
     def __init__(self, broker: Broker) -> None:
         self._broker = broker
 
@@ -30,7 +30,7 @@ class IngestionConsumer:
 
     async def run(self) -> None:
         if self._broker is None:
-            raise RuntimeError("JetStream broker is required")
+            raise RuntimeError("Queue broker is required")
         await self._broker.consume(st.INGESTION_QUEUE, st.INGESTION_PREFETCH, self.handle, self._tasks)
 
     async def handle(self, message: Delivery) -> None:

@@ -1,4 +1,8 @@
-# JetStream broker
+# Broker selection
+
+The [hosted deployment](homelab.md) defaults to RabbitMQ. Standalone development uses JetStream. The same four work queues and payloads apply to both providers. Drain before switching.
+
+## JetStream broker
 
 The Conversation Compose overlay runs one NATS server with file-backed JetStream and a persistent `nats-data` volume. The `nats-init` service provisions the stream and consumer configurations before Chat, Conversation, Knowledge, and the Agent Worker start. Generate independent hex passwords for the initializer and four runtime accounts listed in the root [environment example](../.env.example). Service accounts can access their own work subjects and reply inboxes. The bundled monitoring listener is bound to loopback inside the broker container.
 

@@ -52,7 +52,7 @@ export interface Invitation {
   status: 'pending' | 'accepted' | 'revoked';
   /** The inviting person's user id. */
   invited_by: string | null;
-  /** True when an Authelia account already exists for the invited email. */
+  /** True when a linked account already exists for the invited email. */
   account_created: boolean;
   created_at: string;
   accepted_at: string | null;
@@ -60,7 +60,7 @@ export interface Invitation {
 
 export interface InvitationList {
   invitations: Invitation[];
-  /** Always false: the operator provisions sign-in accounts in Authelia. */
+  /** Always false: The identity provider manages sign-in accounts. */
   account_creation: boolean;
 }
 
@@ -107,7 +107,7 @@ export function adminApi(request: Request, onAccess: (access: Access) => void, o
       identity(`${group(id)}/members/${segment(userId)}`, { method: 'DELETE' }).then(discard),
 
     invitations: () => identity('/org/invitations').then(json<InvitationList>),
-    /** Send without `create_account`: Identity refuses it, since sign-in accounts are added in Authelia. */
+    /** Send without `create_account`: Identity refuses it, since The identity provider manages sign-in accounts. */
     invite: (input: InvitationInput) => identity('/org/invitations', body('POST', input)).then(json<Invitation>),
     revokeInvitation: (id: string) => identity(`/org/invitations/${segment(id)}`, { method: 'DELETE' }).then(discard),
 

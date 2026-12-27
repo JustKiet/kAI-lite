@@ -20,7 +20,6 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/data"
 	"github.com/JustKiet/kai-desktop/services/svc-conversation/internal/queue"
 	"github.com/gin-gonic/gin"
-	"github.com/nats-io/nats.go"
 )
 
 const desktopOrigins = "http://localhost:1420,tauri://localhost,http://tauri.localhost"
@@ -78,7 +77,7 @@ func run(logger *slog.Logger) error {
 	if err := platformqueue.ValidateNames(broker.CheckpointQueue, broker.SandboxQueue, broker.DeadStream); err != nil {
 		return err
 	}
-	client, err := platformqueue.OpenFromEnv("conversation", nats.RetryOnFailedConnect(true))
+	client, err := platformqueue.OpenFromEnv("conversation")
 	if err != nil {
 		return err
 	}

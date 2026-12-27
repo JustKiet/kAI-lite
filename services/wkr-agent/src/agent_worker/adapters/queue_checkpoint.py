@@ -7,7 +7,7 @@ from agent_worker.ports.checkpoint import CheckpointDeliveryError, CheckpointPub
 from agent_worker.types import CheckpointEnvelope
 
 
-class JetStreamCheckpointPublisher(CheckpointPublisherPort):
+class QueueCheckpointPublisher(CheckpointPublisherPort):
     def __init__(self, broker: Broker) -> None:
         self._broker = broker
 

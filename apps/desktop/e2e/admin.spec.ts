@@ -222,7 +222,7 @@ test.describe('people and invitations', () => {
     const account = invite.getByRole('switch', { name: /Create their sign-in account/ });
     await expect(account).toBeDisabled();
     await expect(account).not.toBeChecked();
-    await expect(invite.getByText(/Your operator adds sign-in accounts in Authelia/)).toBeVisible();
+    await expect(invite.getByText(/Invite the email address they use to sign in/)).toBeVisible();
 
     // Someone who is already here, or already invited, is refused before asking.
     const email = invite.getByRole('textbox', { name: 'Email' });
