@@ -30,6 +30,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             session::sign_in,
+            session::sign_in_method,
             session::session_access,
             session::sign_out,
             connector_oauth::prepare_connector_return,

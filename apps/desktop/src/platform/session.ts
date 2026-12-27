@@ -28,6 +28,12 @@ export type WorkspaceIdentity = Pick<Access, 'profile' | 'scopes'>;
 
 export const desktop = isTauri();
 
+export type SignInMethod = 'google' | 'authelia';
+
+export function signInMethod() {
+  return invoke<SignInMethod>('sign_in_method');
+}
+
 export function signIn() {
   return invoke<Access>('sign_in');
 }
