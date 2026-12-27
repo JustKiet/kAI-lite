@@ -268,7 +268,7 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		sessions.google = func(_ context.Context, sub string) (auth.GoogleIdentity, error) {
-			return auth.GoogleIdentity{RegisteredClaims: jwt.RegisteredClaims{Subject: sub, Issuer: auth.GoogleIssuer}, Verified: true, HostedDomain: "example.test", Email: "admin@example.test"}, nil
+			return auth.GoogleIdentity{RegisteredClaims: jwt.RegisteredClaims{Subject: sub, Issuer: auth.GoogleIssuer}, Verified: true, HostedDomain: "example.test", Email: "New.Admin@example.test", Name: "Google Name"}, nil
 		}
 		app = NewHandler(db, v, signer, Config{Sessions: sessions, InitialAdminEmail: "admin@example.test"}, slog.Default())
 		const body = `{"id_token":"google-id"}`
@@ -276,13 +276,20 @@ func TestIdentityHTTPAgainstPostgres(t *testing.T) {
 		sessions.links = map[string]string{"google-id": adminID}
 		pair := call("POST", "/auth/google", "", "", body, 200)
 		sessions.links = nil
+		after := call("GET", "/me", id(pair, "access_token"), "", "", 200)
+		if after["id"] != adminID || after["full_name"] != "Seed Name" || after["username"] != "new.admin@example.test" || after["email"] != "new.admin@example.test" {
+			t.Fatalf("profile not synced from Google: %v", after)
+		}
 		if pair["expires_in"] != float64(900) {
 			t.Fatal("unexpected lifetime")
 		}
 		call("POST", "/auth/google", "", "", body, 200)
 		call("POST", "/auth/google", member, "", body, 403)
 		call("POST", "/auth/google", admin, "", `{"id_token":"other"}`, 403)
-		call("POST", "/auth/google", member, "", `{"id_token":"member"}`, 200)
+		taken := call("POST", "/auth/google", member, "", `{"id_token":"member"}`, 200)
+		if call("GET", "/me", id(taken, "access_token"), "", "", 200)["email"] == "new.admin@example.test" {
+			t.Fatal("took an address another account holds")
+		}
 		refresh := `{"refresh_token":"` + id(pair, "refresh_token") + `"}`
 		next := call("POST", "/auth/refresh", "", "", refresh, 200)
 		call("POST", "/auth/refresh", "", "", refresh, 401)

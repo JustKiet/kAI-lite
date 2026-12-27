@@ -417,7 +417,17 @@ export const kaiTheme = {
       "variant:primary": {
         "--color-neutral": "light-dark(var(--color-on-accent), color-mix(in srgb, var(--color-on-accent) 10%, var(--color-background-body)))",
         "--color-text-primary": "light-dark(var(--color-on-light), var(--color-on-dark))",
-        "--color-border-emphasized": "light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))"
+        "--color-border-emphasized": "light-dark(color-mix(in srgb, var(--color-on-accent) 70%, var(--color-accent)), color-mix(in srgb, var(--color-on-accent) 20%, var(--color-background-body)))",
+        "backgroundColor": "#1b60f2",
+        "backgroundImage": "radial-gradient(ellipse 22% 42% at 50% 112%, rgba(140, 190, 255, 0.85), transparent), linear-gradient(115deg, #2769f3 0%, #1b60f2 14%, #0c3bc2 30%, #2769f3 46%, #1b60f2 54%, #0c3bc2 70%, #2769f3 86%, #0c3bc2 100%)",
+        "backgroundSize": "300% 100%",
+        "animation": "silk-flow 2.4s ease-in-out infinite alternate paused",
+        ":not([aria-disabled=\"true\"]):hover": {
+          "animationPlayState": "running"
+        },
+        ":is([aria-busy=\"true\"])": {
+          "animationPlayState": "running"
+        }
       }
     },
     "badge": {

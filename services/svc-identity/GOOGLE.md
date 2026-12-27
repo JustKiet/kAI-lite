@@ -35,8 +35,12 @@ OIDC_JWKS_URL=http://svc-identity:8003/auth/jwks
 
 ## Link an existing user
 
-Choose one method. Linking preserves the local user ID, subject, profile and groups.
+Choose one method. Linking preserves the local user ID, subject, display name and groups.
 A matching email by itself cannot claim an existing account.
+
+Each Google sign-in then sets the username and email to the Google address, if Google is
+authoritative for it and no other account holds it. The display name is only filled when empty.
+Token refresh doesn't contact Google, so changes appear at the next Google sign-in.
 
 1. After independently verifying account ownership, set
    `GOOGLE_USER_LINKS='{"123456789012345678901":"<existing users.id>"}'`.

@@ -31,4 +31,16 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+
+  /* The silk on primary buttons (kaiTheme.ts). The glow and the folds pass each other. */
+  @keyframes silk-flow {
+    from { background-position: 75% 0, 0% 0; }
+    to { background-position: 25% 0, 100% 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .astryx-button {
+      animation-play-state: paused !important;
+    }
+  }
 }
