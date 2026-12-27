@@ -20,7 +20,6 @@ import (
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/runstore"
 	"github.com/JustKiet/kai-desktop/services/svc-chat/internal/transport"
 	"github.com/gin-gonic/gin"
-	"github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -47,10 +46,10 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	broker := &transport.Broker{
 		WorkerQueue: env("LLM_QUEUE", "llm_queue"), CheckpointQueue: env("CHECKPOINT_QUEUE", "checkpoint_queue"),
 	}
-	if err := platformqueue.ValidateNames(broker.WorkerQueue, broker.CheckpointQueue); err != nil {
+	if err := platformqueue.ValidateNames(broker.WorkerQueue, broker.CheckpointQueue, platformqueue.DeadStream); err != nil {
 		return err
 	}
-	client, err := platformqueue.OpenFromEnv("chat", nats.RetryOnFailedConnect(true))
+	client, err := platformqueue.OpenFromEnv("chat")
 	if err != nil {
 		return err
 	}

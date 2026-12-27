@@ -1,7 +1,7 @@
 /**
  * English and Vietnamese messages for Admin. Each entry is [English, Vietnamese].
  * Copy never promises what Admin cannot do: invitations grant access when someone signs in, and sign-in accounts are
- * added by the operator in Authelia.
+ * managed by the identity provider.
  */
 export const adminMessages: Record<string, readonly [string, string]> = {
   'nav.admin': ['Admin', 'Quản trị'],
@@ -199,8 +199,8 @@ export const adminMessages: Record<string, readonly [string, string]> = {
   'ad.invite.groups': ['Groups', 'Nhóm'],
   'ad.invite.account': ['Create their sign-in account', 'Tạo tài khoản đăng nhập cho họ'],
   'ad.invite.accountWhy': [
-    'Not available here. Your operator adds sign-in accounts in Authelia; add the account there, then invite its email address.',
-    'Không có ở đây. Đơn vị vận hành thêm tài khoản đăng nhập trong Authelia; hãy thêm tài khoản ở đó rồi mời bằng địa chỉ email của tài khoản.',
+    'Invite the email address they use to sign in.',
+    'Hãy mời địa chỉ email họ dùng để đăng nhập.',
   ],
   'ad.invite.send': ['Invite', 'Mời'],
   'ad.invite.done': ['Invited {email}', 'Đã mời {email}'],

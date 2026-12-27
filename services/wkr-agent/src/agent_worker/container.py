@@ -1,5 +1,5 @@
 from dependency_injector import containers, providers
-from kai_queue import Broker
+from kai_queue import create_broker
 
 from agent_worker.adapters.echo_agent import EchoAgent
 from agent_worker.adapters.http_agent_config import HttpAgentConfig
@@ -11,10 +11,10 @@ from agent_worker.adapters.http_toolset import HttpToolset
 from agent_worker.adapters.http_user_context import HttpUserContext
 from agent_worker.adapters.mock_agent_config import MockAgentConfig
 from agent_worker.adapters.mock_history import MockConversationHistory
-from agent_worker.adapters.jetstream_checkpoint import JetStreamCheckpointPublisher
+from agent_worker.adapters.queue_checkpoint import QueueCheckpointPublisher
 from agent_worker.adapters.redis_cancellation import RedisCancellationListener
 from agent_worker.adapters.redis_events import RedisEventPublisher
-from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.queue_sandbox_cleanup import SandboxCleanupConsumer
 from agent_worker.adapters.redis_run_claims import RedisRunClaims
 from agent_worker.adapters.redis_stream_events import RedisStreamEventPublisher
 from agent_worker.config import settings as st
@@ -149,9 +149,9 @@ class Container(containers.DeclarativeContainer):
         RedisEventPublisher if st.USE_PUBSUB_EVENTS else RedisStreamEventPublisher
     )
     broker = providers.Singleton(
-        Broker, st.NATS_URL, st.NATS_USER, st.NATS_PASSWORD, "worker"
+        create_broker, st, "worker"
     )
-    checkpoints = providers.Singleton(JetStreamCheckpointPublisher, broker=broker)
+    checkpoints = providers.Singleton(QueueCheckpointPublisher, broker=broker)
     claims = providers.Singleton(RedisRunClaims)
     cancellations = providers.Singleton(RedisCancellationListener)
 

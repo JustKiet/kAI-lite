@@ -12,7 +12,7 @@ import asyncio
 import os
 import sys
 
-from kai_queue import Broker
+from kai_queue import create_broker
 
 from agent_worker.config import settings as st
 from agent_worker.types import UserMessage
@@ -31,11 +31,10 @@ async def main(run_id: str, text: str) -> None:
         agent_id=os.environ.get("AGENT_ID"),
     )
 
-    broker = Broker(
-        st.NATS_URL,
-        os.getenv("NATS_PUBLISH_USER", st.NATS_USER),
-        os.getenv("NATS_PUBLISH_PASSWORD", st.NATS_PASSWORD),
-        "chat",
+    broker = create_broker(
+        st, "chat",
+        nats_user=os.getenv("NATS_PUBLISH_USER", st.NATS_USER),
+        nats_password=os.getenv("NATS_PUBLISH_PASSWORD", st.NATS_PASSWORD),
     )
     try:
         await broker.publish(st.LLM_QUEUE, payload.model_dump_json().encode(), run_id)

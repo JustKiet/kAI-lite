@@ -49,8 +49,8 @@ export function InviteDialog({ isOpen, onClose }: { isOpen: boolean; onClose: ()
 }
 
 /**
- * Invitations grant a role and groups the first time that email signs in. They do not create sign-in accounts: the
- * operator adds those in Authelia, so the board's "Create their sign-in account" switch is shown off and says why.
+ * Invitations grant a role and groups the first time that email signs in. They do not create sign-in accounts:
+ * The identity provider manages those accounts, so the board's "Create their sign-in account" switch is shown off and says why.
  */
 function InviteForm({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const t = useText();

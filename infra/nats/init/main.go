@@ -27,7 +27,7 @@ func positive(name, fallback string) int {
 }
 
 func run() error {
-	client, err := platformqueue.OpenFromEnv("init")
+	client, err := platformqueue.Open(os.Getenv("NATS_URL"), os.Getenv("NATS_USER"), os.Getenv("NATS_PASSWORD"), "init")
 	if err != nil {
 		return err
 	}

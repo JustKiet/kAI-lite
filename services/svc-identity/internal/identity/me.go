@@ -20,6 +20,15 @@ func (s *server) sync(r *http.Request) (response, error) {
 	if err != nil {
 		return response{}, err
 	}
+	// Local sessions already refer to a provisioned user. Never replay
+	// provider group sync against locally managed memberships.
+	if s.config.Sessions != nil {
+		p, err := (principalResolver{s.db}).BySubject(r.Context(), claims.Subject)
+		if err != nil {
+			return response{}, err
+		}
+		return s.me(r, s.read, auth.Principal{PrincipalRecord: p})
+	}
 	ctx := r.Context()
 	tx, err := s.membershipTx(ctx)
 	if err != nil {

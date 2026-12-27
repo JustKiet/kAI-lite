@@ -72,6 +72,9 @@ func (s *server) createInvitation(r *http.Request) (response, error) {
 		return response{}, invalid("Invalid invitation email, role, group list or name")
 	}
 	if body.CreateAccount {
+		if s.config.Sessions != nil {
+			return response{}, bad("Invite the Google account email with create_account set to false.")
+		}
 		return response{}, bad("Create the sign-in account in Authelia, then invite its email address.")
 	}
 

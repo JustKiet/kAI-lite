@@ -28,7 +28,11 @@ func run(logger *slog.Logger) error {
 	gin.SetMode(gin.ReleaseMode)
 	issuer := os.Getenv("OIDC_ISSUER")
 	signingKey := os.Getenv("INTERNAL_SIGNING_KEY")
-	tokens, err := auth.NewTokenValidator(issuer, os.Getenv("OIDC_CLIENT_ID"), os.Getenv("OIDC_AUDIENCE"), os.Getenv("OIDC_JWKS_URL"))
+	tokens, sessions, err := identity.ConfigureSessions(identity.SessionConfig{
+		Issuer: issuer, ClientID: os.Getenv("OIDC_CLIENT_ID"), Audience: os.Getenv("OIDC_AUDIENCE"), JWKS: os.Getenv("OIDC_JWKS_URL"),
+		GoogleClientID: os.Getenv("GOOGLE_CLIENT_ID"), PrivateKey: os.Getenv("KAI_SESSION_PRIVATE_KEY"),
+		Links: os.Getenv("GOOGLE_USER_LINKS"), LegacyJWKS: os.Getenv("GOOGLE_LINK_JWKS_URL"),
+	})
 	if err != nil {
 		return err
 	}
@@ -37,6 +41,7 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	config := identity.Config{
+		Sessions:          sessions,
 		InitialAdminEmail: os.Getenv("INITIAL_ORG_ADMIN_EMAIL"),
 		ConsentVersion:    os.Getenv("CONSENT_VERSION"),
 		AuditKey:          signingKey,

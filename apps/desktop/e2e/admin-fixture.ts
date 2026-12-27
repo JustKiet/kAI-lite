@@ -370,7 +370,7 @@ export async function adminFixture(page: Page, options: AdminFixtureOptions = {}
         const input = body() as { email?: string; role?: string; group_ids?: string[]; create_account?: boolean };
         const email = String(input.email ?? '').trim().toLowerCase();
         if (!/^\S+@\S+\.\S+$/.test(email) || !['MEMBER', 'ORG_ADMIN'].includes(String(input.role)) || !Array.isArray(input.group_ids)) return refuse(422, 'Invalid invitation');
-        if (input.create_account) return refuse(400, 'Create the sign-in account in Authelia, then invite its email address.');
+        if (input.create_account) return refuse(400, 'Invite the email address they use to sign in.');
         if (people.some((item) => item.email.toLowerCase() === email) || invitations.some((item) => item.status === 'pending' && item.email === email)) {
           return refuse(400, 'This email already belongs to a member or has a pending invitation.');
         }
