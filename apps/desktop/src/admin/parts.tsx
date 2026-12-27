@@ -20,6 +20,7 @@ import { useText } from '../workspace/text';
 import { useAdmin } from './context';
 import { adminKey } from './data';
 import { personName } from './model';
+import { usePageEntrance } from '../shell/entrance';
 
 /** The id the open tab's panel carries, so each tab in the tab row can point at it. */
 export const panelId = 'admin-panel';
@@ -32,8 +33,10 @@ export const dialogOpen = () => document.querySelector('dialog[open], [role="dia
  * Settings tab's unsaved changes). `label` names the panel for screen readers.
  */
 export function Panel({ label, footer, children }: { label: string; footer?: ReactNode; children: ReactNode }) {
+  const entrance = usePageEntrance<HTMLDivElement>();
   return (
     <Layout
+      ref={entrance}
       height="fill"
       content={<LayoutContent id={panelId} role="tabpanel" aria-label={label} padding={6}>{children}</LayoutContent>}
       footer={footer}

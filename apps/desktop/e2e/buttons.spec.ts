@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { adminFixture } from './admin-fixture';
+import { settled } from './motion';
 
 const primary = (page: Page) => page.locator('.astryx-button[data-variant="primary"]');
 const flow = (page: Page) => primary(page).first().evaluate((button) => {
@@ -66,6 +67,7 @@ test('wears the silk faded and still when disabled, and flowing when busy', asyn
 
 test('grows its edge under the pointer without resizing the label, and not when disabled', async ({ page }) => {
   await open(page);
+  await settled(page);
   const button = primary(page).last();
   const look = () => button.evaluate((element) => {
     const label = document.createRange();

@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router';
 import { conversationKey, conversationsKey, messagesKey, projectsKey, type ChatRuns } from '../chat/runs';
 import type { Client, Conversation, Project } from '../platform/client';
 import { toast } from './toast';
+import { tempo } from './exit';
 
 export type Management =
   | { action: 'newProject' }
@@ -63,7 +64,7 @@ export function HistoryDialogs({ client, runs, action: item, selected, projects:
   /** The dialog leaves with its exit motion, then the frame unmounts it. */
   function dismiss() {
     setOpen(false);
-    setTimeout(close, 160);
+    setTimeout(close, 160 * tempo);
   }
 
   /** Closing is refused while a change is being saved. */

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { calendarFixture, calendarRequests, type CalendarFixtureOptions, type RecordedRequest } from './calendar-fixture';
+import { settled } from './motion';
 
 // Friday 9 October 2026, 10:42 in Ho Chi Minh City: the week of 5 to 11 October, and "now" is in it.
 test.use({ viewport: { width: 1440, height: 900 }, timezoneId: 'Asia/Ho_Chi_Minh', locale: 'en-GB' });
@@ -195,6 +196,8 @@ test('moves through time with the buttons and the keyboard', async ({ page }) =>
 
 test('picks a day in the mini calendar, including one from the neighbouring month', async ({ page }) => {
   await openCalendar(page);
+  await expect(page.getByRole('button', { name: 'Monday, September 28, 2026' })).toBeVisible();
+  await settled(page);
   // Astryx's calendar marks the neighbouring month's days disabled; the panel still lets you pick them.
   await page.getByRole('button', { name: 'Monday, September 28, 2026' }).click({ force: true });
   await expect(page).toHaveURL(/week\/2026-09-28$/);
@@ -542,6 +545,9 @@ test('works the month: select a day, open it, and create at nine with a double c
   await openCalendar(page, 'month/2026-10-09');
   const month = page.getByTestId('month-grid');
   const tuesday = month.getByRole('group', { name: 'Tuesday 13 October' });
+  // An event still on its way in may be under the click.
+  await expect(tuesday).toBeVisible();
+  await settled(page);
   await tuesday.click({ position: { x: 8, y: 80 } });
   await expect(tuesday).toHaveAttribute('data-selected', 'true');
   // Choosing a day only selects it: the view and the address stay.

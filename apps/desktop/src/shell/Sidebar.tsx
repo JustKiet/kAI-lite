@@ -30,6 +30,7 @@ import type { WorkspaceIdentity } from '../platform/session';
 import type { Management } from './HistoryDialogs';
 import { usePreferences } from './preferences';
 import { leaveHeld, useShell } from './store';
+import { useArrivals } from './entrance';
 
 export interface Section { id: string; path: string; label: string; icon: LucideIcon }
 
@@ -304,8 +305,10 @@ export function Sidebar({ client, runs, identity, sections, logOut, onManage }: 
     { label: t('signOut'), icon: LogOut, onClick: logOut },
   ];
 
+  const arrivals = useArrivals<HTMLElement>();
   return (
     <SideNav
+      ref={arrivals}
       aria-label={t('primaryNavigation')}
       collapsible={{ isCollapsed: !open, onCollapsedChange: (collapsed) => setOpen(!collapsed), hasButton: false }}
       resizable={{ defaultWidth: 288, minWidth: 240, maxWidth: 400, autoSaveId: 'kai.sidebar' }}

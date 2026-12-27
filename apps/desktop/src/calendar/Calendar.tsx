@@ -18,6 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { CalendarRecord, EventOccurrence } from '../platform/calendar';
 import type { Client } from '../platform/client';
 import type { WorkspaceIdentity } from '../platform/session';
+import { useEntrance } from '../shell/entrance';
 import { PageHeader, Screen } from '../shell/Page';
 import { useShell } from '../shell/store';
 import { toast } from '../shell/toast';
@@ -61,6 +62,7 @@ export function Calendar({ client }: { client: Client; identity: WorkspaceIdenti
   const zone = useViewerZone();
   const now = useNow();
   const route = useCalendarRoute(zone, now);
+  const entrance = useEntrance<HTMLDivElement>(`${route.view} ${route.range.start}`);
   const format = useFormat(zone);
   const narrow = useNarrow();
   const [rootRef, width] = useWidth<HTMLDivElement>();
@@ -175,7 +177,8 @@ export function Calendar({ client }: { client: Client; identity: WorkspaceIdenti
         </Center>
       );
     }
-    return <Screen ref={rootRef} header={<PageHeader title={t('nav.calendar')} />} content={<LayoutContent>{body}</LayoutContent>} />;
+    // A fragment, like the calendar below: the page stays when the calendars arrive, so it enters only once.
+    return <><Screen ref={rootRef} header={<PageHeader title={t('nav.calendar')} />} content={<LayoutContent>{body}</LayoutContent>} /></>;
   }
 
   const viewItems: DropdownMenuOption[] = VIEWS.map((view) => ({
@@ -258,6 +261,7 @@ export function Calendar({ client }: { client: Client; identity: WorkspaceIdenti
         header={header}
         content={(
           <Layout
+            ref={entrance}
             height="fill"
             header={occurrences.isError ? (
               <LayoutHeader padding={3}>

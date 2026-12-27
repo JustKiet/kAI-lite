@@ -7,6 +7,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { FileText } from 'lucide-react';
 import type { ReactNode, Ref } from 'react';
 import { Markdown } from '../chat/Markdown';
+import { Appear } from '../shell/Appear';
 import { assistantKeys } from './dock';
 import { useFormat } from './format';
 import { CopyButton } from './parts';
@@ -14,9 +15,11 @@ import type { DocumentRecord } from './records';
 import { useText } from './text';
 
 /** The summary the service wrote, under a line that says so and offers the assistant. */
-export function Summary({ item, askAbout, opener, after }: {
+export function Summary({ item, askAbout, asking, opener, after }: {
   item: DocumentRecord;
-  askAbout?: () => void;
+  askAbout: () => void;
+  /** The assistant is open, so the button to open it is away. */
+  asking: boolean;
   /** The "Ask about it" button is where focus returns to when the assistant closes. */
   opener?: Ref<HTMLButtonElement>;
   after?: ReactNode;
@@ -39,9 +42,9 @@ export function Summary({ item, askAbout, opener, after }: {
         <Text type="supporting">{written ? t('doc.summary.byAt', { when: written }) : t('doc.summary.by')}</Text>
         <HStack gap={2} vAlign="center">
           <CopyButton text={() => text} label={t('doc.copySummary')}>{t('doc.copy')}</CopyButton>
-          {askAbout && (
+          <Appear shown={!asking}>
             <Button ref={opener} label={t('doc.askAbout')} variant="secondary" size="sm" endContent={<Kbd keys={assistantKeys} />} onClick={askAbout} />
-          )}
+          </Appear>
         </HStack>
       </HStack>
       <Markdown text={text} headingLevelStart={2} />

@@ -21,12 +21,13 @@ import { FolderInput, Keyboard, Pencil, Sparkles, Trash2, X } from 'lucide-react
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useIntl } from 'react-intl';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useNavigationType, useParams } from 'react-router';
 import { useStore } from 'zustand';
 import type { ChatQuery, Client, DocumentMention, Message } from '../platform/client';
 import type { Profile } from '../platform/session';
 import { useUntilExited } from '../shell/exit';
 import { HistoryDialogs, managementKey, type Management } from '../shell/HistoryDialogs';
+import { endPanel, useEntrance } from '../shell/entrance';
 import { PageHeader, Screen, useShellFrame } from '../shell/Page';
 import { useShell } from '../shell/store';
 import { useAgents } from './agents';
@@ -178,6 +179,8 @@ export function Chat({ client, runs, profile, embedded }: {
   // becomes a saved conversation on its first message is the same one, so the view is not rebuilt for that.
   const [view, setView] = useState({ id, epoch: 0 });
   if (view.id !== id) setView({ id, epoch: view.id === newChat ? view.epoch : view.epoch + 1 });
+  // A new chat's address is replaced once it has an id: the same conversation, so nothing moves.
+  const entrance = useEntrance<HTMLDivElement>(id, useNavigationType() !== 'REPLACE');
 
   useEffect(() => {
     if (embedded || id) return;
@@ -554,7 +557,7 @@ export function Chat({ client, runs, profile, embedded }: {
         <HistoryDialogs key={managementKey(manage)} client={client} runs={runs} action={manage} selected={id}
           close={() => setManage((shown) => (shown === manage ? undefined : shown))} />
       )}
-      {asideHost && shownPanel && createPortal(sourcesPanel(shownPanel), asideHost)}
+      {asideHost && panel && createPortal(<VStack ref={endPanel} height="100%">{sourcesPanel(panel)}</VStack>, asideHost)}
       {overPresent && shownPanel && (
         <Dialog variant="fullscreen" isOpen={over} onOpenChange={(open) => { if (!open) closePanels(); }} aria-label={t('sources')} padding={0}>
           {sourcesPanel(shownPanel)}
@@ -597,12 +600,12 @@ export function Chat({ client, runs, profile, embedded }: {
         content={(
           <LayoutContent padding={0} isScrollable={false}>
             <HStack ref={row} height="100%">
-              <StackItem size="fill">{column}</StackItem>
+              <StackItem size="fill" ref={entrance}>{column}</StackItem>
               {beside && panel && (
                 <>
                   <ResizeHandle direction="horizontal" resizable={split.props} isReversed hasDivider pillPlacement="start"
                     label={t('chat.resizePanel')} />
-                  <Card variant="transparent" padding={0} height="100%" width={split.size} maxWidth="60%">
+                  <Card ref={endPanel} variant="transparent" padding={0} height="100%" width={split.size} maxWidth="60%">
                     {sourcesPanel(panel)}
                   </Card>
                 </>

@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import { installFixture } from './chat-fixture';
+import { settled } from './motion';
 
 /**
  * The sidebar unmounts a dialog 160 ms after it starts closing, and that timer also clears whatever
@@ -517,6 +518,7 @@ test('shows six sources in two rows of three, cuts long lines short, and shows t
   const cards = sources.getByRole('button', { name: /^Source \d/ });
   await expect(cards).toHaveCount(6);
   await expect(sources.getByRole('button', { name: '+2 more sources' })).toBeVisible();
+  await settled(page);
   const tops = await cards.evaluateAll((buttons) => buttons.map((button) => Math.round(button.parentElement!.getBoundingClientRect().top)));
   expect(new Set(tops).size).toBe(2);
   expect(tops.filter((top) => top === tops[0])).toHaveLength(3);
@@ -536,7 +538,7 @@ test('shows six sources in two rows of three, cuts long lines short, and shows t
     const { animationDelay, animationDuration, animationFillMode } = getComputedStyle(popup);
     return { animationDelay, animationDuration, animationFillMode };
   });
-  expect(timing).toEqual({ animationDelay: '0.4s', animationDuration: '0.35s', animationFillMode: 'backwards' });
+  expect(timing).toEqual({ animationDelay: '0.4s', animationDuration: '0.4s', animationFillMode: 'backwards' });
   await expect.poll(() => tip.evaluate((element) => getComputedStyle(element.closest('.astryx-tooltip')!).opacity)).toBe('1');
   await expect(tip).toContainText('Source 1: a long headline that runs well past the width of one card in the reply');
   await expect(tip).toContainText('https://news1.example.com/markets/2026/a-very-long-article-path-1');

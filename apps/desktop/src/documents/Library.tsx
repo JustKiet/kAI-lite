@@ -35,6 +35,7 @@ import { isProcessing, libraryContext, libraryKey, stageOf, titleOf, type Docume
 import { scopeIcon, scopeText } from './scopes';
 import { useText } from './text';
 import { modKey } from '../shell/preferences';
+import { Appear } from '../shell/Appear';
 
 const pageSize = 8;
 /**
@@ -335,10 +336,10 @@ export function Library({ client, runs, identity, logOut, items, pending, failed
         ref={dock.screen}
         header={(
           <PageHeader title={heading} extra={items ? number(items.length) : undefined}>
-            {canAsk && !assistant && (
+            <Appear shown={canAsk && !assistant}>
               <Button ref={dock.opener} label={t('openAssistant')} variant="secondary" endContent={<Kbd keys={`${assistantKeys}`} />}
                 onClick={() => dock.toggle(true)} />
-            )}
+            </Appear>
             <Button label={t('doc.upload')} variant="primary" icon={<Icon icon={Upload} />} endContent={<Kbd keys="mod+u" />} onClick={openUpload} />
           </PageHeader>
         )}

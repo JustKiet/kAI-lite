@@ -85,7 +85,7 @@ const silkFill = {
 const canGrow = ':not([aria-disabled="true"], [aria-haspopup][aria-expanded="true"], [role="group"] *)';
 const edge = (color: string) => ({
   [`${canGrow}:hover`]: { boxShadow: `0 0 0 3px ${color}` },
-  [`${canGrow}:active`]: { boxShadow: `0 0 0 0 ${color}`, transitionDuration: '0.08s' },
+  [`${canGrow}:active`]: { boxShadow: `0 0 0 0 ${color}`, transitionDuration: '0.12s' },
 });
 
 /**
@@ -100,6 +100,9 @@ const edge = (color: string) => ({
 export const kaiTheme = defineTheme({
   name: 'kai',
   extends: neutralTheme,
+  // Unhurried, like macOS (user, 2026-12-28: "stuffs are too fast"): 1.4 times the neutral theme's 125 and 300ms. The
+  // time overlays stay mounted for their exit follows it (`tempo` in shell/exit.ts).
+  motion: { fast: 175, medium: 420, slow: 975, ratio: 0.75 },
   tokens: {
     '--color-accent': [blue.light[40], blue.light[50]],
     '--color-accent-muted': [withAlpha(blue.light[50], '1F'), withAlpha(blue.light[60], '33')],
@@ -138,7 +141,7 @@ export const kaiTheme = defineTheme({
     // Tooltips wait longer and fade in slower (user, 2026-12-28). Astryx opens them after 200ms and has no setting for
     // all of them; its fade keeps them invisible until it starts, so this delay adds to that: 0.6s of hovering in all.
     tooltip: {
-      base: { animationDelay: '0.4s', animationDuration: '0.35s' },
+      base: { animationDelay: '0.4s', animationDuration: '0.4s' },
     },
     // Muted cards (sources, files, suggestions) in dark mode: Astryx's 5% white made a hovered card exactly the colour of
     // the page around it (user, 2026-12-28: "should be lighter"). It now ends up clearly lighter than the page.
@@ -150,7 +153,7 @@ export const kaiTheme = defineTheme({
     },
     button: {
       base: {
-        transition: 'background-image 0.125s, background-color 0.125s, color 0.125s, opacity 0.125s, transform 0.125s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.28s cubic-bezier(0.34, 1.8, 0.64, 1)',
+        transition: 'background-image 0.175s, background-color 0.175s, color 0.175s, opacity 0.175s, transform 0.175s cubic-bezier(0.24, 1, 0.4, 1), box-shadow 0.35s cubic-bezier(0.34, 1.8, 0.64, 1)',
         ...edge('var(--color-overlay-hover)'),
       },
       'variant:secondary': edge('var(--color-neutral)'),
