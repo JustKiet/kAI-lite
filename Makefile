@@ -77,3 +77,40 @@ svc-knowledge:
 
 wkr-agent:
 	uv --directory services/wkr-agent run --locked python -m agent_worker.main
+
+# Separate project and explicit files keep hosted operations away from standalone data.
+QUEUE_PROVIDER ?= rabbitmq
+HOMELAB = docker compose --env-file /dev/null -p kai-homelab -f compose.homelab.yaml -f compose.homelab.$(QUEUE_PROVIDER).yaml
+
+.PHONY: homelab-validate homelab-build homelab-up homelab-check homelab-down homelab-desktop homelab-provider
+homelab-provider:
+	@case "$$QUEUE_PROVIDER" in rabbitmq|nats) ;; *) echo "Choose rabbitmq or nats" >&2; exit 1 ;; esac
+homelab-provider homelab-check: export QUEUE_PROVIDER := $(QUEUE_PROVIDER)
+
+homelab-validate:
+	go test ./infra/homelab/launch
+	python3 -m unittest discover -s infra/homelab/migration
+	python3 infra/homelab/check.py
+
+build/kai-launch: infra/homelab/launch/main.go go.mod
+	CGO_ENABLED=0 GOOS=linux go build -trimpath -o $@ ./infra/homelab/launch
+
+homelab-build: homelab-provider build/kai-launch
+	KAI_RUNTIME=/run/kai-build-only KAI_SESSION_ISSUER=https://build.invalid $(HOMELAB) build
+
+homelab-up: homelab-provider build/kai-launch
+	$(HOMELAB) up -d --no-build --wait --wait-timeout 240
+
+homelab-check: homelab-provider
+	python3 infra/homelab/check.py --running
+
+homelab-down: homelab-provider
+	$(HOMELAB) down
+
+homelab-desktop:
+	@test -n "$$GOOGLE_CLIENT_ID" || (echo "Set GOOGLE_CLIENT_ID" >&2; exit 1)
+	apps/desktop/src-tauri/target/debug/kai-desktop
+
+.PHONY: homelab-smoke
+homelab-smoke: homelab-provider build/kai-launch
+	QUEUE_PROVIDER=$(QUEUE_PROVIDER) /usr/bin/python3 infra/homelab/smoke.py

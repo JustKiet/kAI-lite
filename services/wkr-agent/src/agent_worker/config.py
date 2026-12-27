@@ -10,7 +10,9 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # --- JetStream (input work queue + checkpoint queue) ---
+    # --- Broker (input work queue + checkpoint queue) ---
+    QUEUE_PROVIDER: str = "nats"
+    RABBITMQ_URL: str = ""
     NATS_URL: str = "nats://localhost:4222"
     NATS_USER: str = ""
     NATS_PASSWORD: str = ""
@@ -43,7 +45,7 @@ class Settings(BaseSettings):
 
     # --- Concurrency ---
     # Inference is almost entirely I/O-bound (waiting on model tokens), so one
-    # process can host many runs. This also sets the JetStream consumer's
+    # process can host many runs. This also sets the Broker consumer's
     # global in-flight limit in the bundled Compose deployment.
     WORKER_CONCURRENCY: int = 8
     # On shutdown, how long to let in-flight runs finish before cancelling them.
@@ -145,7 +147,7 @@ class Settings(BaseSettings):
 
     # --- Dev toggles ---
     # Use a canned streaming agent instead of DeepAgents/LiteLLM so the full
-    # JetStream -> Redis -> client path can be exercised without a live LLM.
+    # Broker -> Redis -> client path can be exercised without a live LLM.
     USE_MOCK_AGENT: bool = False
 
 

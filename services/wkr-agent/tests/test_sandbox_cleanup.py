@@ -2,7 +2,7 @@
 
 import json
 
-from agent_worker.adapters.jetstream_sandbox_cleanup import SandboxCleanupConsumer
+from agent_worker.adapters.queue_sandbox_cleanup import SandboxCleanupConsumer
 from agent_worker.ports.sandbox import SandboxProvider
 
 

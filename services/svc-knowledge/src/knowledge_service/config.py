@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     PRESIGNED_URL_TTL_SECONDS: int = 900
 
     # --- Ingestion ---
+    QUEUE_PROVIDER: str = "nats"
+    RABBITMQ_URL: str = ""
     NATS_URL: str = "nats://localhost:4222"
     NATS_USER: str = ""
     NATS_PASSWORD: str = ""

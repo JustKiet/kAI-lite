@@ -1,0 +1,467 @@
+name: kai-homelab
+services:
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    command:
+    - redis-server
+    - --appendonly
+    - 'yes'
+    - --appendfsync
+    - everysec
+    - --maxmemory-policy
+    - noeviction
+    - --aclfile
+    - /run/kai.acl
+    networks:
+    - redis
+    volumes:
+    - chat-redis-data:/data
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/redis.acl
+      target: /run/kai.acl
+      read_only: true
+      bind:
+        create_host_path: false
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - redis-cli ping 2>&1 | grep -q NOAUTH
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  svc-identity:
+    build:
+      context: .
+      dockerfile: services/svc-identity/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8003:8003
+    volumes:
+    - &launcher
+      type: bind
+      source: ./build/kai-launch
+      target: /kai-launch
+      read_only: true
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-identity.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    entrypoint:
+    - /kai-launch
+    command:
+    - /svc-identity
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8003/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    networks:
+    - default
+    - postgres
+    environment:
+      INITIAL_ORG_NAME: Kai
+      INITIAL_ORG_SLUG: kai
+      CONSENT_VERSION: v1
+      OIDC_ISSUER: ${KAI_SESSION_ISSUER:?Set the workspace issuer}
+      OIDC_CLIENT_ID: kai-desktop
+      OIDC_AUDIENCE: kai-api
+      OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
+      KAI_REQUIRED: DATABASE_URL INTERNAL_SIGNING_KEY GOOGLE_CLIENT_ID KAI_SESSION_PRIVATE_KEY
+      KAI_OPTIONAL: INITIAL_ORG_ADMIN_EMAIL GOOGLE_USER_LINKS
+  svc-mcp-gateway:
+    build:
+      context: ./services/svc-mcp-gateway
+    restart: unless-stopped
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8006/ready
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    entrypoint:
+    - /kai-launch
+    command:
+    - python
+    - -m
+    - main
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-mcp-gateway.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    depends_on:
+      svc-agent-mgmt:
+        condition: service_healthy
+    networks:
+    - default
+    environment:
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      CALENDAR_SERVICE_URL: http://svc-calendar:8005
+      KNOWLEDGE_SERVICE_URL: http://svc-knowledge:8004
+      KAI_REQUIRED: INTERNAL_SIGNING_KEY MCP_GATEWAY_SIGNING_KEY
+      KAI_OPTIONAL: EXA_API_KEY
+  svc-agent-mgmt:
+    build:
+      context: .
+      dockerfile: services/svc-agent-mgmt/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8002:8002
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-agent-mgmt.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    - ./infra/models/openai.json:/etc/kai/models.json:ro
+    entrypoint:
+    - /kai-launch
+    command:
+    - /svc-agent-mgmt
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8002/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      svc-identity:
+        condition: service_healthy
+    networks:
+    - default
+    - postgres
+    - storage
+    environment:
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      S3_ENDPOINT: http://versity:8333
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:8334
+      S3_WORKER_ENDPOINT: http://versity:8333
+      S3_BUCKET_NAME: kai-agent-skills
+      S3_REGION: us-east-1
+      SKILL_UPLOAD_BYTES_LIMIT: '52428800'
+      MODEL_CATALOG_FILE: /etc/kai/models.json
+      MODEL_CATALOG_FALLBACK_DEFAULT_ID: gpt-4o-mini
+      PUBLIC_BASE_URL: http://localhost:8002
+      MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
+      OIDC_ISSUER: ${KAI_SESSION_ISSUER:?Set the workspace issuer}
+      OIDC_CLIENT_ID: kai-desktop
+      OIDC_AUDIENCE: kai-api
+      OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
+      KAI_REQUIRED: DATABASE_URL INTERNAL_SIGNING_KEY S3_ACCESS_KEY S3_SECRET_KEY MCP_ENCRYPTION_KEY MCP_GATEWAY_SIGNING_KEY
+  svc-calendar:
+    build:
+      context: .
+      dockerfile: services/svc-calendar/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8005:8005
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-calendar.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    entrypoint:
+    - /kai-launch
+    command:
+    - /svc-calendar
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8005/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      svc-identity:
+        condition: service_healthy
+    networks:
+    - default
+    - postgres
+    environment:
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      OIDC_ISSUER: ${KAI_SESSION_ISSUER:?Set the workspace issuer}
+      OIDC_CLIENT_ID: kai-desktop
+      OIDC_AUDIENCE: kai-api
+      OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
+      KAI_REQUIRED: DATABASE_URL CALENDAR_ENCRYPTION_KEY MCP_GATEWAY_SIGNING_KEY INTERNAL_SIGNING_KEY
+  svc-conversation:
+    build:
+      context: .
+      dockerfile: services/svc-conversation/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8001:8001
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-conversation.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    entrypoint:
+    - /kai-launch
+    command:
+    - /svc-conversation
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8001/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      svc-identity:
+        condition: service_healthy
+    networks:
+    - default
+    - postgres
+    - storage
+    environment:
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      CONVERSATION_MODE: all
+      CHECKPOINT_QUEUE: checkpoint_queue
+      SANDBOX_CLEANUP_QUEUE: sandbox_cleanup_queue
+      HISTORY_MAX_LIMIT: '500'
+      ACTIVE_RUN_WINDOW_SECONDS: '2400'
+      CONVERSATION_UPLOAD_BYTES_LIMIT: '209715200'
+      KNOWLEDGE_SERVICE_URL: http://svc-knowledge:8004
+      S3_ENDPOINT: http://versity:8333
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:8334
+      S3_WORKER_ENDPOINT: http://versity:8333
+      CONVERSATION_S3_BUCKET_NAME: kai-conversation-artifacts
+      S3_REGION: us-east-1
+      OIDC_ISSUER: ${KAI_SESSION_ISSUER:?Set the workspace issuer}
+      OIDC_CLIENT_ID: kai-desktop
+      OIDC_AUDIENCE: kai-api
+      OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
+      KAI_REQUIRED: DATABASE_URL INTERNAL_SIGNING_KEY S3_ACCESS_KEY S3_SECRET_KEY
+  svc-chat:
+    build:
+      context: .
+      dockerfile: services/svc-chat/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8000:8000
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-chat.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    entrypoint:
+    - /kai-launch
+    command:
+    - /svc-chat
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8000/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    depends_on:
+      redis:
+        condition: service_healthy
+      svc-identity:
+        condition: service_healthy
+      svc-agent-mgmt:
+        condition: service_healthy
+      svc-conversation:
+        condition: service_healthy
+    networks:
+    - default
+    - postgres
+    - redis
+    environment:
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      KNOWLEDGE_SERVICE_URL: http://svc-knowledge:8004
+      LLM_QUEUE: llm_queue
+      CHECKPOINT_QUEUE: checkpoint_queue
+      EVENT_CHANNEL_PREFIX: 'llm:events:'
+      CANCEL_CHANNEL: llm:cancel
+      RUN_OWNER_TTL_SECONDS: '7200'
+      RELAY_MAX_SECONDS: '2100'
+      POLL_INTERVAL_SECONDS: '2'
+      EVENT_READ_BATCH: '100'
+      REDIS_MAX_CONNECTIONS: '512'
+      REDIS_SOCKET_TIMEOUT: '30'
+      EVENT_STREAM_TTL_SECONDS: '3600'
+      LITELLM_BASE_URL: https://api.openai.com/v1
+      TITLE_GEN_MODEL: gpt-4o-mini
+      MODERATION_ENABLED: 'true'
+      MODERATION_MODEL: omni-moderation-latest
+      MODERATION_JAILBREAK_MODEL: gpt-4o-mini
+      MODERATION_JAILBREAK_THRESHOLD: '0.7'
+      MODERATION_FAIL_CLOSED: 'false'
+      OIDC_ISSUER: ${KAI_SESSION_ISSUER:?Set the workspace issuer}
+      OIDC_CLIENT_ID: kai-desktop
+      OIDC_AUDIENCE: kai-api
+      OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
+      KAI_REQUIRED: DATABASE_URL INTERNAL_SIGNING_KEY REDIS_URL LITELLM_API_KEY
+  wkr-agent:
+    build:
+      context: .
+      dockerfile: services/wkr-agent/Dockerfile
+      args:
+        INSTALL_SANDBOX: ${USE_SANDBOX:-false}
+    restart: unless-stopped
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-45s}
+    entrypoint:
+    - /kai-launch
+    command:
+    - python
+    - -m
+    - agent_worker.main
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/wkr-agent.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    depends_on:
+      redis:
+        condition: service_healthy
+      svc-identity:
+        condition: service_healthy
+      svc-agent-mgmt:
+        condition: service_healthy
+      svc-mcp-gateway:
+        condition: service_healthy
+      svc-conversation:
+        condition: service_healthy
+    networks:
+    - default
+    - storage
+    - redis
+    environment:
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      AGENT_SERVICE_URL: http://svc-agent-mgmt:8002
+      MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      KNOWLEDGE_SERVICE_URL: http://svc-knowledge:8004
+      LLM_QUEUE: llm_queue
+      CHECKPOINT_QUEUE: checkpoint_queue
+      SANDBOX_CLEANUP_QUEUE: sandbox_cleanup_queue
+      EVENT_CHANNEL_PREFIX: 'llm:events:'
+      EVENT_STREAM_MAXLEN: '50000'
+      EVENT_STREAM_TTL_SECONDS: '3600'
+      CANCEL_CHANNEL: llm:cancel
+      WORKER_CONCURRENCY: '8'
+      WORKER_DRAIN_SECONDS: '30'
+      RUN_TIME_LIMIT_SECONDS: '1800'
+      LITELLM_BASE_URL: https://api.openai.com/v1
+      MODEL: gpt-4o-mini
+      USE_MOCK_AGENT: 'false'
+      USE_SANDBOX: ${USE_SANDBOX:-false}
+      CONVERSATION_UPLOAD_BYTES_LIMIT: '209715200'
+      KAI_REQUIRED: INTERNAL_SIGNING_KEY REDIS_URL LITELLM_API_KEY
+      KAI_OPTIONAL: DAYTONA_API_KEY DAYTONA_API_URL DAYTONA_TARGET DAYTONA_ORGANIZATION_ID DAYTONA_SNAPSHOT DAYTONA_IMAGE
+  svc-knowledge:
+    build:
+      context: .
+      dockerfile: services/svc-knowledge/Dockerfile
+    restart: unless-stopped
+    ports:
+    - 127.0.0.1:8004:8004
+    healthcheck:
+      test:
+      - CMD
+      - /kai-launch
+      - --probe
+      - http://127.0.0.1:8004/health
+      interval: 10s
+      timeout: 4s
+      retries: 12
+    entrypoint:
+    - /kai-launch
+    command:
+    - /bin/sh
+    - -c
+    - alembic upgrade head && exec python -m knowledge_service.main
+    volumes:
+    - *launcher
+    - type: bind
+      source: ${KAI_RUNTIME:?Set KAI_RUNTIME}/svc-knowledge.json
+      target: /run/kai.json
+      read_only: true
+      bind:
+        create_host_path: false
+    depends_on:
+      svc-identity:
+        condition: service_healthy
+      svc-conversation:
+        condition: service_healthy
+    networks:
+    - default
+    - postgres
+    - storage
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: '5432'
+      POSTGRES_DB: kai_knowledge
+      POSTGRES_USER: kai_knowledge
+      IDENTITY_SERVICE_URL: http://svc-identity:8003
+      CONVERSATION_SERVICE_URL: http://svc-conversation:8001
+      INGESTION_QUEUE: ingestion_queue
+      INGESTION_PREFETCH: '2'
+      RUN_INGESTION_CONSUMER_INLINE: 'true'
+      INGESTION_MAX_FILE_BYTES: '104857600'
+      CONVERSATION_UPLOAD_BYTES_LIMIT: '209715200'
+      S3_ENDPOINT: http://versity:8333
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:8334
+      S3_WORKER_ENDPOINT: http://versity:8333
+      S3_BUCKET_NAME: kai-knowledge
+      S3_REGION: us-east-1
+      LITELLM_BASE_URL: https://api.openai.com/v1
+      EMBEDDING_MODEL: text-embedding-3-small
+      SUMMARY_ENABLED: 'true'
+      SUMMARY_MODEL: gpt-4o-mini
+      CORS_ALLOW_ORIGINS: http://localhost:1420,tauri://localhost,http://tauri.localhost
+      KAI_REQUIRED: POSTGRES_PASSWORD INTERNAL_SIGNING_KEY S3_ACCESS_KEY S3_SECRET_KEY LITELLM_API_KEY
+networks:
+  redis:
+    internal: true
+  postgres:
+    external: true
+    name: kai-postgres_default
+  storage:
+    external: true
+    name: kai-versity_default
+volumes:
+  chat-redis-data: {}

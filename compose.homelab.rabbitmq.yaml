@@ -1,0 +1,29 @@
+services:
+  svc-conversation:
+    networks:
+    - broker
+    environment:
+      QUEUE_PROVIDER: rabbitmq
+      KAI_BROKER_KEYS: RABBITMQ_URL
+  svc-chat:
+    networks:
+    - broker
+    environment:
+      QUEUE_PROVIDER: rabbitmq
+      KAI_BROKER_KEYS: RABBITMQ_URL
+  wkr-agent:
+    networks:
+    - broker
+    environment:
+      QUEUE_PROVIDER: rabbitmq
+      KAI_BROKER_KEYS: RABBITMQ_URL
+  svc-knowledge:
+    networks:
+    - broker
+    environment:
+      QUEUE_PROVIDER: rabbitmq
+      KAI_BROKER_KEYS: RABBITMQ_URL
+networks:
+  broker:
+    external: true
+    name: kai-rabbitmq_default

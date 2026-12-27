@@ -34,6 +34,8 @@ type TokenClaims struct {
 }
 
 type TokenValidator struct {
+	localKey *rsa.PublicKey
+	localKID string
 	parser   *jwt.Parser
 	clientID string
 	jwksURL  string
@@ -85,6 +87,12 @@ func (v *TokenValidator) Validate(ctx context.Context, raw string) (TokenClaims,
 		kid, _ := token.Header["kid"].(string)
 		if kid == "" {
 			return nil, errors.New("signing key ID is required")
+		}
+		if v.localKey != nil {
+			if kid != v.localKID {
+				return nil, ErrUnauthenticated
+			}
+			return v.localKey, nil
 		}
 		return v.key(ctx, kid)
 	})
@@ -190,4 +198,17 @@ func serviceHTTPClient() *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// NewLocalValidator pins the issuer's own public key without an HTTP round trip.
+func NewLocalValidator(issuer, clientID, audience, kid string, key *rsa.PublicKey) (*TokenValidator, error) {
+	if key == nil || key.Size() < 256 || kid == "" {
+		return nil, errors.New("invalid session verification key")
+	}
+	v, err := NewTokenValidator(issuer, clientID, audience, "")
+	if err != nil {
+		return nil, err
+	}
+	v.localKey, v.localKID = key, kid
+	return v, nil
 }

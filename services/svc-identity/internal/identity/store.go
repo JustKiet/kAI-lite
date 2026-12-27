@@ -21,6 +21,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed sessions.sql
+var sessionSchema string
+
 type sqlExecutor interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
@@ -121,7 +124,12 @@ func initialize(ctx context.Context, db *sql.DB, config Bootstrap) error {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO identity_schema VALUES (1)"); err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		if _, err = tx.ExecContext(ctx, sessionSchema); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return fmt.Errorf("unsupported identity schema version %d", version)
 	}

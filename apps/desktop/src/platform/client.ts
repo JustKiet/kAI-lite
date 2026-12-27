@@ -126,10 +126,17 @@ function body(method: string, value: unknown, signal?: AbortSignal): RequestInit
   return { method, body: JSON.stringify(value), headers: { 'Content-Type': 'application/json' }, signal };
 }
 
+// Standalone and hosted gateways. Keep in step with src-tauri/capabilities/default.json.
+const storageRoutes = [
+  { hosts: ['localhost:8333', '127.0.0.1:8333'], buckets: ['knowledge', 'conversation-artifacts', 'agent-skills'] },
+  { hosts: ['127.0.0.1:8334'], buckets: ['kai-knowledge', 'kai-conversation-artifacts', 'kai-agent-skills'] },
+];
+
 export async function storageRequest(rawUrl: string, init: RequestInit) {
   const url = new URL(rawUrl);
-  if (url.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(url.hostname) || url.port !== '8333'
-    || url.username || url.password || !/^\/(knowledge|conversation-artifacts|agent-skills)\//.test(url.pathname)) {
+  const allowed = storageRoutes.some(({ hosts, buckets }) =>
+    hosts.includes(url.host) && buckets.some((bucket) => url.pathname.startsWith(`/${bucket}/`)));
+  if (url.protocol !== 'http:' || url.username || url.password || !allowed) {
     throw new Error('Unexpected object storage endpoint');
   }
   const response = await desktopFetch(url.href, { ...init, maxRedirections: 0 });

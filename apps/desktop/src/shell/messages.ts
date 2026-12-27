@@ -46,7 +46,7 @@ export const shellMessages = {
   dismiss: ['Dismiss', 'Bỏ qua'],
 
   'gate.welcome': ['Welcome to kAI', 'Chào mừng đến với kAI'],
-  'gate.welcomeBody': ['Sign in with your organization account to continue.', 'Đăng nhập bằng tài khoản tổ chức để tiếp tục.'],
+  'gate.welcomeBody': ['Sign in to kAI with your account.', 'Đăng nhập vào kAI bằng tài khoản của bạn.'],
   'gate.signingIn': ['Signing in…', 'Đang đăng nhập…'],
   'gate.signingOut': ['Signing out…', 'Đang đăng xuất…'],
   'gate.finishInBrowser': ['Waiting for your browser…', 'Đang chờ trình duyệt…'],

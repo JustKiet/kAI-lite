@@ -1,9 +1,9 @@
 [project]
 name = "kai-queue"
 version = "0.1.0"
-description = "JetStream delivery for kAI Python services"
+description = "JetStream and RabbitMQ delivery for kAI Python services"
 requires-python = ">=3.12"
-dependencies = ["nats-py>=2.17,<3"]
+dependencies = ["aio-pika>=9.5,<10", "nats-py>=2.17,<3"]
 
 [build-system]
 requires = ["hatchling"]

@@ -19,6 +19,7 @@ import (
 )
 
 type Config struct {
+	Sessions          *Sessions
 	InitialAdminEmail string
 	ConsentVersion    string
 	AuditKey          string
@@ -73,6 +74,12 @@ func NewHandler(db *sql.DB, tokens *auth.TokenValidator, signer *auth.ServiceIde
 		http.Error(c.Writer, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 	})
 	s.register(router, http.MethodGet, "/health", s.health)
+	if config.Sessions != nil {
+		s.register(router, http.MethodPost, "/auth/google", s.exchange)
+		s.register(router, http.MethodPost, "/auth/refresh", s.refresh)
+		s.register(router, http.MethodPost, "/auth/logout", s.logout)
+		s.register(router, http.MethodGet, "/auth/jwks", func(*http.Request) (response, error) { return ok(config.Sessions.jwks), nil })
+	}
 	s.register(router, http.MethodPost, "/me/sync", s.sync)
 	s.register(router, http.MethodGet, "/me", s.user("", s.me))
 	s.register(router, http.MethodPut, "/me", s.mutation("", s.updateMe))
