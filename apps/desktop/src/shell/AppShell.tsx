@@ -15,6 +15,7 @@ import { ShellContext } from './Page';
 import { usePreferences } from './preferences';
 import { ShortcutsDialog } from './ShortcutsDialog';
 import { Sidebar, useSections, type SectionId, type Section } from './Sidebar';
+import { useSidebarMotion } from './sidebarMotion';
 import { leaveHeld, useShell } from './store';
 import { ToastBridge } from './toast';
 
@@ -61,6 +62,7 @@ export function AppShell({ client, runs, identity, logOut, available, children }
 }) {
   const sections = useSections(available);
   const [manage, setManage] = useState<Management>();
+  useSidebarMotion();
   return (
     <Frame
       contentPadding={0}

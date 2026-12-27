@@ -7,7 +7,7 @@ import { reducedMotion } from '../brand/motion';
  * first frame: nothing waits for the animation.
  */
 const name = 'entrance';
-const timing = { id: name, duration: 550, easing: 'cubic-bezier(0.3, 0.1, 0.2, 1)', fill: 'backwards' } as const;
+export const timing = { id: name, duration: 550, easing: 'cubic-bezier(0.3, 0.1, 0.2, 1)', fill: 'backwards' } as const;
 
 /** Each row starts this much after the one before it. Past the last step, the rest come together. */
 const step = 30;
