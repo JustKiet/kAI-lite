@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Too
 from langchain_openai import ChatOpenAI
 
 from agent_worker.anthropic_chat import AnthropicThinkingChatOpenAI, BLOCKS_KEY, STREAM_KEY, thinking_blocks_of
+from agent_worker.openai_chat import ResilientChatOpenAI
 from agent_worker.model import build_chat_model
 from agent_worker.types import AgentConfig, ModelSpec
 
@@ -178,5 +179,5 @@ def test_only_anthropic_models_get_the_thinking_aware_client():
     built = build_chat_model(cfg, claude)
     assert isinstance(built, AnthropicThinkingChatOpenAI) and built.extra_body == {"output_config": {"effort": "high"}}
     openai_model = build_chat_model(AgentConfig(id="a", user_id="u", name="n", model_name="gpt-x"), ModelSpec(id="gpt-x", provider="openai"))
-    assert type(openai_model) is ChatOpenAI
-    assert type(build_chat_model(cfg, None)) is ChatOpenAI  # an unknown model: the stock client
+    assert type(openai_model) is ResilientChatOpenAI
+    assert type(build_chat_model(cfg, None)) is ResilientChatOpenAI  # an unknown model: the OpenAI client

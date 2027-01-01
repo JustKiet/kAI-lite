@@ -55,11 +55,8 @@ def supports_tools(spec: ModelSpec | None) -> bool:
 
 
 def build_chat_model(agent_config: AgentConfig, spec: ModelSpec | None = None) -> Any:
-    from langchain.chat_models import init_chat_model
-
     kwargs: dict[str, Any] = {
         "model": agent_config.model_name,
-        "model_provider": "openai",
         "base_url": st.LITELLM_BASE_URL,
         "api_key": st.LITELLM_API_KEY,
         "use_responses_api": True,
@@ -73,7 +70,9 @@ def build_chat_model(agent_config: AgentConfig, spec: ModelSpec | None = None) -
         # Keeps the thinking blocks across tool calls (see anthropic_chat.py); the rest is the same chat model.
         from agent_worker.anthropic_chat import AnthropicThinkingChatOpenAI
 
-        kwargs.pop("model_provider")
         kwargs.pop("use_responses_api")
         return AnthropicThinkingChatOpenAI(**kwargs)
-    return init_chat_model(**kwargs)
+    # Imported here because LangChain is slow to import.
+    from agent_worker.openai_chat import ResilientChatOpenAI
+
+    return ResilientChatOpenAI(**kwargs)
