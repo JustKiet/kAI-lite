@@ -92,11 +92,19 @@ func run(logger *slog.Logger) error {
 	if os.Getenv("DATABASE_URL") == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	db, err := database.Open(startup, os.Getenv("DATABASE_URL"))
+	db, pool, err := database.OpenWithPool(startup, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	connectors.Market = mcpconnector.NewMarketplace(pool, os.Getenv("COMPOSIO_API_KEY"))
+	connectors.Sheets, err = mcpconnector.NewSheets(pool, os.Getenv("SHEETS_OAUTH"), os.Getenv("SHEETS_KEYS"), os.Getenv("MCP_ENCRYPTION_KEY"), os.Getenv("COMPOSIO_API_KEY"))
+	if err != nil {
+		logger.Warn("Sheets disabled due to invalid OAuth configuration")
+	}
+	if connectors.Sheets != nil {
+		go connectors.Sheets.Run(stop)
+	}
 	if err := waitForStorage(startup, storage); err != nil {
 		return err
 	}

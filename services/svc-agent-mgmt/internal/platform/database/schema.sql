@@ -138,3 +138,20 @@ CREATE INDEX IF NOT EXISTS agent_mcp_connectors_connector_idx ON agent_mcp_conne
 CREATE INDEX IF NOT EXISTS mcp_connectors_shared_idx ON mcp_connectors (visibility, organization_id, group_id);
 CREATE INDEX IF NOT EXISTS agent_oauth_flows_expiry_idx ON agent_oauth_flows (expires_at);
 CREATE INDEX IF NOT EXISTS agent_blob_deletes_due_idx ON agent_blob_deletes (delete_after);
+
+-- A single pending or confirmed personal Google grant per connector and owner.
+CREATE TABLE IF NOT EXISTS sheets_links (
+    owner_id varchar(36) NOT NULL,
+    connector_id varchar(36) NOT NULL REFERENCES mcp_connectors(id) ON DELETE CASCADE,
+    link_id text UNIQUE NOT NULL,
+    state_digest text UNIQUE,
+    phase text NOT NULL CHECK (phase IN ('pending','confirm','active','expired','revoking')),
+    deadline timestamptz NOT NULL,
+    key_id text NOT NULL,
+    ciphertext bytea NOT NULL,
+    PRIMARY KEY (owner_id, connector_id)
+);
+CREATE TABLE IF NOT EXISTS sheets_requests (
+    nonce text PRIMARY KEY,
+    expires_at timestamptz NOT NULL
+);

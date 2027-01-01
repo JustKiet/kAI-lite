@@ -57,13 +57,14 @@ export interface Connector extends ConnectorInput, Scope {
   id: string;
   slug: string;
   is_builtin: boolean;
+  builtin_key?: string | null;
   can_manage: boolean;
   has_credential: boolean;
   auth_status: 'not_required' | 'connected' | 'needs_auth' | 'expired' | 'error';
   tools: Tool[];
   last_error?: string | null;
 }
-export interface Tool { name: string; description?: string | null }
+export interface Tool { name: string; title?: string; description?: string | null }
 export interface AgentConnector { connector: Connector; enabled_tools?: string[] | null }
 export interface Probe { status: string; tools?: Tool[] | null; error?: string | null; suggested_auth_type?: ConnectorInput['auth_type'] }
 
@@ -99,6 +100,19 @@ export function workspaceApi(request: Request) {
     agentSkills: (id: string) => agent(`${resource('agents', id)}/skills`).then(json<Skill[]>),
     setAgentSkill: (id: string, skill: string, enabled: boolean) =>
       agent(`${resource('agents', id)}/skills/${segment(skill)}`, { method: enabled ? 'POST' : 'DELETE' }).then(discard),
+    sheets: (id: string, action: 'start' | 'status' | 'confirm' | 'confirm_composio' | 'disconnect', handle?: string, confirmation?: string) =>
+      agent(`${resource('mcp-connectors', id)}/sheets`, body('POST', { action, handle, confirmation }))
+        .then(json<{ phase: 'disconnected' | 'pending' | 'confirm' | 'active' | 'expired' | 'revoking';
+          label?: string; confirmation?: string; composio_confirmation?: string; via_composio?: boolean; authorize_url?: string; handle?: string }>),
+    marketplace: (search: string, cursor: string) =>
+      agent(`/mcp-connectors/marketplace/catalog?${new URLSearchParams({ search, cursor })}`)
+        .then(json<{ items: { slug: string; name: string; meta: { description?: string; tools_count?: number } }[]; next_cursor?: string }>),
+    previewToolkit: (slug: string) =>
+      agent(resource('mcp-connectors/marketplace/preview', slug)).then(json<{ tools: Tool[]; auth_type: 'none' | 'oauth2' }>),
+    installToolkit: (slug: string) =>
+      agent(resource('mcp-connectors/marketplace/install', slug), { method: 'POST' }).then(json<{ id: string; auth_type: 'none' | 'oauth2' }>),
+    marketAccount: (id: string, action: 'start' | 'check' | 'disconnect' | 'remove') =>
+      agent(`${resource('mcp-connectors', id)}/composio`, body('POST', { action })).then(json<{ url?: string }>),
     connectors: () => agent('/mcp-connectors').then(json<Connector[]>),
     connector: (id: string) => agent(resource('mcp-connectors', id)).then(json<Connector>),
     saveConnector: (id: string | undefined, input: ConnectorInput & Partial<Scope>) =>

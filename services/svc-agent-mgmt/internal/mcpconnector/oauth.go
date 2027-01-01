@@ -326,7 +326,7 @@ func (s *Service) startOAuth(w http.ResponseWriter, r *http.Request, p auth.Prin
 		if err != nil {
 			return err
 		}
-		if common.Value(conn.AuthType) != "oauth2" {
+		if conn.Builtin || common.Value(conn.AuthType) != "oauth2" {
 			return httpapi.Conflict("This connector does not use OAuth")
 		}
 		record, err := cfg.registerOAuth(ctx, tx, conn)
@@ -472,7 +472,7 @@ func (s *Service) finishOAuth(ctx context.Context, flow oauthFlow, code string) 
 		if err != nil {
 			return err
 		}
-		if common.Value(conn.AuthType) != "oauth2" || common.Value(conn.URL) != flow.Resource {
+		if conn.Builtin || common.Value(conn.AuthType) != "oauth2" || common.Value(conn.URL) != flow.Resource {
 			return httpapi.Conflict("Connector settings changed during authorization")
 		}
 		record, err := getOAuthClient(ctx, tx, id)

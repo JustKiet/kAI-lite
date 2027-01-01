@@ -1,5 +1,9 @@
 import asyncio
+import hmac
+import json
 import logging
+import secrets
+import time
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -12,9 +16,9 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
 from fastmcp.server.providers import Provider
 from fastmcp.server.providers.proxy import ProxyProvider
-from fastmcp.tools import Tool
+from fastmcp.tools import Tool, ToolResult
 from mcp.types import Tool as MCPTool
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse
 
@@ -52,7 +56,19 @@ class HostedConnector:
         return [catalog_tool(tool.to_mcp_tool()) for tool in self.tools]
 
 
+class MarketSchema(BaseModel):
+    name: str
+    description: str = ""
+    input_schema: dict
+
+
 class Connection(BaseModel):
+    schemas: list[MarketSchema] = Field(default_factory=list)
+
+    @property
+    def marketplace(self) -> bool:
+        return self.auth == "builtin" and (self.builtin_key or "").startswith("composio:")
+
     connector_id: str
     slug: str
     url: str
@@ -62,6 +78,11 @@ class Connection(BaseModel):
     enabled_tools: list[str] | None = None
 
     def allows(self, name: str) -> bool:
+        if self.marketplace:
+            return name in (self.enabled_tools or []) and any(t.name == name for t in self.schemas)
+        if self.builtin_key == "sheets":
+            return (self.auth == "builtin" and self.slug == "sheets" and name == "read_range"
+                    and self.enabled_tools == ["read_range"])
         return self.enabled_tools is None or name in self.enabled_tools or f"{self.slug}_{name}" in self.enabled_tools
 
 
@@ -140,6 +161,39 @@ class ConnectorAuth(httpx.Auth):
             yield request
 
 
+class MarketplaceTool(Tool):
+    _management: AgentManagement = PrivateAttr()
+    _connector: str = PrivateAttr()
+    _action: str = PrivateAttr()
+
+    @classmethod
+    def create(cls, management: AgentManagement, connection: Connection, schema: MarketSchema):
+        tool = cls(name=schema.name, description=schema.description, parameters=schema.input_schema)
+        tool._management = management
+        tool._connector = connection.connector_id
+        tool._action = schema.name
+        return tool
+
+    async def run(self, arguments: dict) -> ToolResult:
+        caller = get_http_request().scope["kai_mcp_caller"]
+        path = (f"/internal/mcp-gateway/agents/{quote(caller.agent, safe='')}"
+                f"/connectors/{quote(self._connector, safe='')}/composio")
+        body = json.dumps({"name": self._action, "arguments": arguments}, allow_nan=False).encode()
+        identity = self._management.identity.mint(GATEWAY, caller.user)
+        stamp, nonce = str(int(time.time())), secrets.token_hex(16)
+        prefix = "\n".join(("kai.sheets.v1", "POST", path, identity, stamp, nonce, "")).encode()
+        signature = hmac.digest(self._management.identity.key, prefix + body, "sha256").hex()
+        headers = {HEADER: identity, "X-Sheets-Time": stamp, "X-Sheets-Nonce": nonce,
+                   "X-Sheets-Signature": signature, "Content-Type": "application/json"}
+        try:
+            async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
+                response = await client.post(self._management.base_url + path, headers=headers, content=body)
+            response.raise_for_status()
+            return ToolResult(content=json.dumps(response.json()["data"], ensure_ascii=False))
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            raise ToolError("Composio action failed. Check the connection and permissions before retrying.") from None
+
+
 class ConnectorProvider(Provider):
     def __init__(self, management: AgentManagement, policy: OutboundPolicy, hosted: dict[str, HostedConnector]) -> None:
         super().__init__()
@@ -165,7 +219,9 @@ class ConnectorProvider(Provider):
 
     async def list_connector(self, caller: Caller, connection: Connection) -> list[Tool]:
         try:
-            if connection.auth == "builtin":
+            if connection.marketplace:
+                tools = [MarketplaceTool.create(self.management, connection, t) for t in connection.schemas]
+            elif connection.auth == "builtin":
                 connector = self.hosted.get(connection.builtin_key)
                 tools = connector.tools if connector is not None else ()
             else:
@@ -190,6 +246,9 @@ class ConnectorProvider(Provider):
             return None
         for connection in await self.connections(caller):
             if connection.slug == slug and connection.allows(upstream_name):
+                if connection.marketplace:
+                    schema = next(t for t in connection.schemas if t.name == upstream_name)
+                    return MarketplaceTool.create(self.management, connection, schema).model_copy(update={"name": name})
                 if connection.auth == "builtin":
                     hosted = self.hosted.get(connection.builtin_key)
                     if hosted is None:

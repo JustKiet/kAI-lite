@@ -30,6 +30,7 @@ import { HistoryDialogs, managementKey, type Management } from '../shell/History
 import { endPanel, useEntrance } from '../shell/entrance';
 import { PageHeader, Screen, useShellFrame } from '../shell/Page';
 import { useShell } from '../shell/store';
+import { preferredAgent, rememberAgent } from './agentPreference';
 import { useAgents } from './agents';
 import { Composer, maxMessageLength, type Draft } from './Composer';
 import { useIdle, useLingering, useNow, useRunClock } from './live';
@@ -114,7 +115,9 @@ export function Chat({ client, runs, profile, embedded }: {
   location.current = pathname;
   const intl = useIntl();
   const t = (message: string, values?: Record<string, string | number>) => intl.formatMessage({ id: message }, values);
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => ({
+    [newChat]: { text: '', agentId: embedded ? undefined : preferredAgent(profile.id) },
+  }));
   const [panels, setPanels] = useState<Panel[]>([]);
   const [editing, setEditing] = useState<string>();
   const [replay, setReplay] = useState<Replay>();
@@ -127,7 +130,10 @@ export function Chat({ client, runs, profile, embedded }: {
   const row = useRef<HTMLElement>(null);
   const input = useRef<ChatComposerInputHandle>(null);
   const opener = useRef<HTMLElement | null>(null);
-  const draft = drafts[stateKey] ?? emptyDraft;
+  const currentDraft = drafts[stateKey] ?? emptyDraft;
+  const { agents, chosen: chosenAgent } = useAgents(client, currentDraft.agentId);
+  const draft = !embedded && !id && currentDraft.agentId && agents.isSuccess && !chosenAgent
+    ? { ...currentDraft, agentId: undefined } : currentDraft;
   const run = useStore(runs.store, (state) => state[stateKey]);
   const running = isRunning(run);
   const selected = useQuery({ queryKey: conversationKey(id), queryFn: () => client.conversation(id), enabled: Boolean(id) });
@@ -137,7 +143,6 @@ export function Chat({ client, runs, profile, embedded }: {
     enabled: Boolean(id),
   });
   const projects = useQuery({ queryKey: projectsKey, queryFn: client.projects, enabled: !embedded });
-  const { chosen: chosenAgent } = useAgents(client, draft.agentId);
   const active = selected.data?.active_run;
   const canSend = Boolean(draft.text.trim()) && draft.text.length <= maxMessageLength && !running && (!id || selected.isSuccess);
   const name = profile.full_name?.trim() || profile.username;
@@ -193,6 +198,17 @@ export function Chat({ client, runs, profile, embedded }: {
       } }));
     }
   }, [search, embedded, id]);
+
+  // Only remember an explicit Chat with link once the account can access that agent.
+  useEffect(() => {
+    if (embedded || id || !chosenAgent) return;
+    const params = new URLSearchParams(search);
+    if (params.get('agent') !== chosenAgent.id) return;
+    rememberAgent(profile.id, chosenAgent.id);
+    // Reloading or revisiting this URL must not undo a later picker change.
+    params.delete('agent');
+    navigate({ search: params.toString() }, { replace: true });
+  }, [embedded, id, search, chosenAgent, profile.id, navigate]);
 
   useEffect(() => {
     if (id && active) runs.attach(id, active);
@@ -267,7 +283,13 @@ export function Chat({ client, runs, profile, embedded }: {
   }, [hideFrom, run?.turn, running]);
 
   function updateDraft(patch: Partial<Draft>, key = stateKey) {
-    setDrafts((current) => ({ ...current, [key]: { ...(current[key] ?? emptyDraft), ...patch } }));
+    const picking = !embedded && 'agentId' in patch;
+    if (picking) rememberAgent(profile.id, patch.agentId);
+    setDrafts((current) => {
+      const next = { ...current, [key]: { ...(current[key] ?? emptyDraft), ...patch } };
+      if (picking && key !== newChat) next[newChat] = { ...current[newChat], agentId: patch.agentId };
+      return next;
+    });
   }
 
   function contextualize(submission: Submission): Submission {

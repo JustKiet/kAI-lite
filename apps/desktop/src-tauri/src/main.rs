@@ -25,7 +25,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             use tauri::Manager;
-            app.manage(session::Auth::new()?);
+            app.manage(session::Auth::new(app.handle().clone())?);
             app.manage(connector_oauth::ConnectorReturn::default());
             Ok(())
         })
@@ -36,6 +36,8 @@ fn main() {
             session::sign_in_method,
             session::session_access,
             session::sign_out,
+            session::vault_warning,
+            session::forget_account,
             connector_oauth::prepare_connector_return,
             connector_oauth::wait_connector_return,
             connector_oauth::cancel_connector_return,

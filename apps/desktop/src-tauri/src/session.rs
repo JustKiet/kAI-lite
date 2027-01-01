@@ -80,7 +80,7 @@ pub struct Auth {
 }
 
 impl Auth {
-    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(app: tauri::AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let identity = configured_url("KAI_IDENTITY_URL", "http://127.0.0.1:8003")?;
         if !(identity.scheme() == "https"
             || identity.scheme() == "http" && identity.host_str() == Some("127.0.0.1"))
@@ -121,9 +121,10 @@ impl Auth {
             )
         };
         Ok(Self {
-            vault: Vault::Keyring {
-                deployment: format!("{identity} {client_id}"),
-            },
+            vault: Vault::new(format!("{identity} {client_id}"), move |warning| {
+                use tauri::Emitter;
+                let _ = app.emit("vault-warning", warning);
+            }),
             client: client.build()?,
             identity,
             client_id,
@@ -200,7 +201,10 @@ impl Auth {
             refresh_token: tokens.refresh_token,
         };
         let mut current = self.session.lock().await;
-        let replaced = self.vault.load().await.and_then(|old| old.refresh_token);
+        let replaced = match current.as_ref() {
+            Some(session) => session.account.refresh_token.clone(),
+            None => self.vault.load().await.and_then(|old| old.refresh_token),
+        };
         self.vault.save(&account).await;
         if let Some(token) = replaced.filter(|old| Some(old) != account.refresh_token.as_ref()) {
             self.revoke(discovery.as_ref(), &token).await;
@@ -715,6 +719,9 @@ impl Auth {
                 ..account.clone()
             })
             .await;
+        if self.vault.warning().await.is_some() {
+            self.vault.forget().await;
+        }
     }
 
     async fn end(&self) {
@@ -764,6 +771,22 @@ fn email_in(id_token: &str) -> Option<String> {
     let claims = URL_SAFE_NO_PAD.decode(id_token.split('.').nth(1)?).ok()?;
     let claims: serde_json::Value = serde_json::from_slice(&claims).ok()?;
     claims["email"].as_str().map(str::to_owned)
+}
+
+#[tauri::command]
+pub async fn vault_warning(
+    auth: State<'_, Auth>,
+) -> Result<Option<crate::vault::Warning>, AuthError> {
+    Ok(auth.vault.warning().await)
+}
+
+#[tauri::command]
+pub async fn forget_account(auth: State<'_, Auth>) -> Result<(), AuthError> {
+    let current = auth.session.lock().await;
+    if current.is_none() {
+        auth.vault.forget().await;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -868,7 +891,7 @@ mod tests {
             client_id: "desktop".into(),
             attempt: Mutex::new(()),
             session: Mutex::new(None),
-            vault: Vault::Memory(Mutex::new(None)),
+            vault: Vault::memory(),
         };
         (auth, listener)
     }

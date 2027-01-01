@@ -17,6 +17,9 @@ type MCPOAuthClient struct{ ent.Schema }
 type OAuthFlow struct{ ent.Schema }
 
 type MCPTool struct {
+	Public      bool   `json:"no_auth,omitempty"`
+	Remote      string `json:"remote,omitempty"`
+	Version     string `json:"version,omitempty"`
 	Name        string `json:"name"`
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`

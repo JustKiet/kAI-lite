@@ -32,6 +32,27 @@
     scroll-behavior: auto !important;
   }
 
+  /* Keep short requests quiet. Astryx Skeleton handles the pulse within each row. */
+  @keyframes resolve-in-place {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :root:not([data-motion='reduce']) [data-arrival='in-place'] {
+      animation: resolve-in-place var(--duration-fast-max) var(--ease-standard) backwards;
+    }
+
+    :root:not([data-motion='reduce']) [data-arrival='in-place'][role='status'] {
+      animation-delay: var(--duration-fast);
+    }
+
+    /* Slow only the repeating connector pulse. Astryx sets its duration in a higher layer. */
+    :root:not([data-motion='reduce']) [data-arrival='in-place'][role='status'] .astryx-skeleton {
+      animation-duration: var(--duration-slow-min) !important;
+    }
+  }
+
   /* The silk on primary buttons (kaiTheme.ts). The glow and the folds pass each other. */
   @keyframes silk-flow {
     from { background-position: 75% 0, 0% 0; }

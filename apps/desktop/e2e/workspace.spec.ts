@@ -139,7 +139,7 @@ test('lists group what each screen holds by who can use it, with one page headin
   await expectTitle(page, 'Connectors');
   await expect(connectors.getByText('Your servers')).toBeVisible();
   await expect(connectors.getByText('Built in')).toBeVisible();
-  await expect(rowsOf(connectors)).toHaveCount(5);
+  await expect(rowsOf(connectors)).toHaveCount(6);
   await expect(rowOf(connectors, /Jira/)).toContainText('Expired');
   await expect(rowOf(connectors, /Documentation server/)).toContainText('Connected');
   await expect(rowOf(connectors, /Web search/)).toContainText('Public');
@@ -157,7 +157,7 @@ test('says so when there is nothing yet and still offers to add one', async ({ p
   await expect(page.getByRole('heading', { name: 'No skills yet' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'New skill' })).toBeVisible();
   await goTo(page, 'Connectors');
-  await expect(page.getByRole('heading', { name: 'No servers yet' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Marketplace' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Add server' })).toBeVisible();
   await expectTitle(page, 'Connectors');
 
@@ -1052,4 +1052,200 @@ test('a list pane\'s header and the page header beside it are one band: same hei
     const action = page.getByRole('button', { name }).or(page.getByRole('link', { name })).first();
     expect(await action.evaluate((element) => [...element.querySelectorAll('span')].every((span) => span.scrollWidth <= span.clientWidth))).toBe(true);
   }
+});
+
+test('Sheets shows a glowing status dot and bold label when connected and disconnected', async ({ page }) => {
+  await open(page, '/connectors/sheets', { sheets: true });
+  async function status(label: string, tone: string) {
+    const row = page.getByRole('status').filter({ hasText: label });
+    await expect(row.getByText(label, { exact: true })).toHaveCSS('font-weight', '700');
+    const glow = row.locator('[aria-hidden="true"]').first();
+    await expect(glow).toHaveCSS('filter', /drop-shadow/);
+    expect(await glow.evaluate((el, color) => (el as HTMLElement).style.filter.includes(color), tone)).toBe(true);
+  }
+  await status('Connected', 'success');
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm disconnect' }).click();
+  await status('Disconnected', 'error');
+});
+
+test('marketplace installs a hosted app and requires explicit tool selection', async ({ page }) => {
+  const logo = 'https://logos.composio.dev/api/github';
+  await page.route(logo, (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="16"/></svg>',
+  }));
+  await open(page, '/connectors', { seed: 'full' });
+  await page.getByRole('link', { name: 'Marketplace' }).click();
+  await expect(page.locator(`img[src="${logo}"]`)).toBeVisible();
+  await page.getByRole('textbox', { name: 'Search apps' }).fill('github');
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByText('Read issue', { exact: true })).toBeVisible();
+  await expect(page.getByText('No agents enabled')).toHaveCount(2);
+  const installedLogo = pane(page, 'Connectors').locator(`img[src="${logo}"]`);
+  await expect(installedLogo).toHaveCount(0);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect.poll(() => openedExternally(page)).toContain('https://connect.composio.dev/link/test');
+  await page.getByRole('button', { name: 'Check connection' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible();
+  await expect(page).toHaveURL(/connectors\/marketplace/);
+  await page.keyboard.press('Escape');
+  await expect(installedLogo).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Search apps' })).toHaveValue('github');
+  await goTo(page, 'Agents');
+  await page.getByRole('link', { name: 'New agent' }).click();
+  await page.getByRole('button', { name: /^Add a connector/ }).click();
+  await page.getByRole('menuitem', { name: /GitHub/ }).click();
+  await expect(page.getByRole('radio', { name: /^All tools/ })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: 'DELETE_ISSUE' })).not.toBeChecked();
+  await page.getByRole('checkbox', { name: 'GET_ISSUE' }).check({ force: true });
+  await expect(page.getByRole('checkbox', { name: 'GET_ISSUE' })).toBeChecked();
+  expect(await unexpectedRequests(page)).toEqual([]);
+});
+
+test('marketplace keeps the app identifiable when the logo is unavailable', async ({ page }) => {
+  await page.route('https://logos.composio.dev/**', (route) => route.abort());
+  await open(page, '/connectors/marketplace');
+  await expect(page.getByText('GitHub', { exact: true })).toBeVisible();
+  // Astryx renders initials as CSS-generated content.
+  const row = page.getByRole('listitem').filter({ hasText: 'GitHub' });
+  await expect.poll(() => row.locator('*').evaluateAll((nodes) => nodes.some((node) =>
+    ['::before', '::after'].some((pseudo) => getComputedStyle(node, pseudo).content.includes('"G"')),
+  ))).toBe(true);
+  await expect(page.getByRole('button', { name: 'Preview' })).toBeEnabled();
+});
+
+test('marketplace shows the installed tool grants per agent', async ({ page }) => {
+  await open(page, '/connectors/marketplace', { seed: 'full', marketInstalled: true });
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'GET_ISSUE' })).toContainText('Enabled for Research assistant');
+  await expect(page.getByRole('listitem').filter({ hasText: 'DELETE_ISSUE' })).toContainText('No agents enabled');
+  await expect(page.getByRole('button', { name: 'Check connection' })).toBeVisible();
+  expect(await unexpectedRequests(page)).toEqual([]);
+});
+
+test('marketplace adds a public app without opening sign-in', async ({ page }) => {
+  await open(page, '/connectors/marketplace', { marketPublic: true });
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByText('No sign-in required')).toBeVisible();
+  await page.getByRole('button', { name: 'Add app' }).click();
+  await expect(page.getByRole('button', { name: 'Add app' })).toHaveCount(0);
+  await expect(page.getByText('Daily forecast')).toBeVisible();
+  expect(await openedExternally(page)).toEqual([]);
+  expect(await unexpectedRequests(page)).toEqual([]);
+});
+
+test('marketplace animates connector placeholders until the catalog arrives', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open(page, '/connectors/marketplace', { behaviour: { holdLists: true } });
+  const loading = page.getByRole('status', { name: 'Loading…' });
+  await expect(loading).toHaveCount(2);
+  for (const area of await loading.all()) {
+    await expect(area.locator('li')).toHaveCount(6);
+    await expect(area).toHaveCSS('animation-name', 'resolve-in-place');
+    const pulse = area.locator('.astryx-skeleton').first();
+    expect(await pulse.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return parseFloat(style.animationDuration) * 1000 === parseFloat(style.getPropertyValue('--duration-slow-min'));
+    })).toBe(true);
+    expect(await area.locator('li').evaluateAll((rows) => rows.some((row) =>
+      row.getAnimations().some((animation) => animation.id === 'entrance')))).toBe(false);
+    await expect.poll(() => area.evaluate((node) => node.getAnimations({ subtree: true })
+      .some((animation) => animation.effect?.getTiming().iterations === Infinity))).toBe(true);
+  }
+  await expect(page.getByRole('button', { name: 'Preview' })).toHaveCount(0);
+  await release(page);
+  await expect(page.getByRole('button', { name: 'Preview' })).toBeVisible();
+  await expect(loading).toHaveCount(0);
+});
+
+test('marketplace tool placeholders respect reduced motion and give way to the tools', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page, '/connectors/marketplace', { behaviour: { holdDetail: true } });
+  await page.getByRole('button', { name: 'Preview' }).click();
+  const loading = page.getByRole('status', { name: 'Loading…' });
+  await expect(loading.locator('li')).toHaveCount(6);
+  await expect(loading).toHaveCSS('animation-name', 'none');
+  expect(await loading.evaluate((node) => node.getAnimations({ subtree: true })
+    .some((animation) => animation.effect?.getTiming().iterations === Infinity))).toBe(false);
+  await release(page);
+  await expect(page.getByText('Read issue', { exact: true })).toBeVisible();
+  await expect(loading).toHaveCount(0);
+});
+
+test('marketplace keeps results in place while refining a search', async ({ page }) => {
+  await open(page, '/connectors/marketplace');
+  const preview = page.getByRole('button', { name: 'Preview' });
+  await expect(preview).toBeVisible();
+  await behave(page, { holdLists: true });
+  const search = page.getByRole('textbox', { name: 'Search apps' });
+  await search.fill('github');
+  await expect(search).toHaveAttribute('aria-busy', 'true');
+  await expect(preview).toBeVisible();
+  await expect(page.locator('.astryx-skeleton')).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await release(page);
+  await expect(search).not.toHaveAttribute('aria-busy', 'true');
+  await expect(preview).toBeEnabled();
+});
+
+test('marketplace centers the preview and scrolls tools independently of its controls', async ({ page }) => {
+  await open(page, '/connectors/marketplace', { marketManyTools: true });
+  const preview = page.getByRole('button', { name: 'Preview' });
+  await preview.click();
+  const dialog = page.getByRole('dialog', { name: 'GitHub' });
+  const tools = dialog.getByRole('region', { name: 'Tools' });
+  await expect(tools).toBeVisible();
+  await expect.poll(() => dialog.evaluate((node) => node.getAnimations({ subtree: true })
+    .filter((animation) => animation.effect?.getTiming().iterations !== Infinity && animation.playState === 'running').length)).toBe(0);
+  const connect = dialog.getByRole('button', { name: 'Connect', exact: true });
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await expect(close).toBeVisible();
+  await expect(connect).toBeInViewport();
+  expect(await connect.evaluate((button) => [button, ...button.querySelectorAll("*")].every((part) => part.scrollWidth <= part.clientWidth + 1))).toBe(true);
+  const box = (await dialog.boundingBox())!;
+  expect(Math.abs(box.x + box.width / 2 - page.viewportSize()!.width / 2)).toBeLessThan(2);
+  expect(Math.abs(box.y + box.height / 2 - page.viewportSize()!.height / 2)).toBeLessThan(2);
+  const before = await connect.boundingBox();
+  await tools.evaluate((node) => { node.scrollTop = node.scrollHeight; });
+  await expect.poll(() => tools.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+  expect(await connect.boundingBox()).toEqual(before);
+  await dialog.getByRole('button', { name: 'Show more tools' }).click();
+  await dialog.getByRole('searchbox').fill('ACTION_24');
+  await expect(dialog.getByText('Repository action 24')).toBeVisible();
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(preview).toBeFocused();
+});
+
+test('marketplace wraps long tool names and saves all current tools across filters', async ({ page }) => {
+  await open(page, '/agents/pilot', { seed: 'full', marketInstalled: true, marketManyTools: true });
+  await page.getByRole('button', { name: /^Add a connector/ }).click();
+  await page.getByRole('menuitem', { name: /GitHub/ }).click();
+  const all = page.getByRole('checkbox', { name: 'Select all current tools (10)' });
+  await expect(all).not.toBeChecked();
+  const names = Array.from({ length: 8 }, (_, i) => `FETCH_MESSAGE_BY_MESSAGE_ID_WITH_ATTACHMENTS_${i}`);
+  const label = page.getByText(names[0], { exact: true });
+  await expect(label).toBeVisible();
+  expect(await label.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects().length;
+  })).toBeGreaterThan(1);
+  const filter = page.getByRole('textbox', { name: 'Filter tools by name' });
+  await filter.fill('GET_ISSUE');
+  await all.check({ force: true });
+  await filter.clear();
+  const remove = page.getByRole('checkbox', { name: 'DELETE_ISSUE' });
+  await expect(remove).toBeChecked();
+  await remove.uncheck({ force: true });
+  await expect(all).toBeChecked({ indeterminate: true });
+  await all.check({ force: true });
+  await all.uncheck({ force: true });
+  await expect(page.getByRole('checkbox', { name: 'GET_ISSUE' })).not.toBeChecked();
+  await filter.fill('GET_ISSUE');
+  await all.check({ force: true });
+  await save(page).click();
+  await expect(toast(page, 'Saved.')).toBeVisible();
+  expect(await changes(page)).toContainEqual({ method: 'PUT', path: '/agents/pilot/connectors/market-test',
+    body: { enabled_tools: [...names, 'GET_ISSUE', 'DELETE_ISSUE'] } });
 });

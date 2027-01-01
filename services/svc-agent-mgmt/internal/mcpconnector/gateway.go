@@ -16,9 +16,10 @@ import (
 )
 
 type GatewayConfig struct {
-	url      string
-	identity *auth.ServiceIdentity
-	client   *http.Client
+	signingKey []byte
+	url        string
+	identity   *auth.ServiceIdentity
+	client     *http.Client
 }
 
 func NewGatewayConfig(address, key, platformKey string) (*GatewayConfig, error) {
@@ -35,7 +36,7 @@ func NewGatewayConfig(address, key, platformKey string) (*GatewayConfig, error) 
 		return nil, errors.New("MCP_GATEWAY_SIGNING_KEY must be at least 32 bytes")
 	}
 	return &GatewayConfig{
-		url: strings.TrimRight(u.String(), "/"), identity: identity,
+		signingKey: []byte(key), url: strings.TrimRight(u.String(), "/"), identity: identity,
 		client: &http.Client{
 			Transport: &http.Transport{}, Timeout: 15 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

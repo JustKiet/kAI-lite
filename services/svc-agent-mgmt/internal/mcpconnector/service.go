@@ -27,6 +27,10 @@ func New(db *ent.Client, api *httpapi.API, cfg Config) *Service {
 func (s *Service) RegisterRoutes(router *gin.Engine) {
 	register := httpapi.Register
 	secure := s.api.Secure
+	register(router, "GET", "/mcp-connectors/marketplace/catalog", secure(s.catalog))
+	register(router, "GET", "/mcp-connectors/marketplace/preview/:toolkit", secure(s.previewToolkit))
+	register(router, "POST", "/mcp-connectors/marketplace/install/:toolkit", secure(s.install))
+	register(router, "POST", "/mcp-connectors/:connector_id/composio", secure(s.marketAccount))
 	register(router, "GET", "/mcp-connectors", secure(s.listConnectors))
 	register(router, "POST", "/mcp-connectors", secure(s.createConnector))
 	register(router, "POST", "/mcp-connectors/probe", secure(s.probeConnector))
@@ -43,6 +47,10 @@ func (s *Service) RegisterRoutes(router *gin.Engine) {
 	register(router, "PUT", "/agents/:agent_id/connectors/:connector_id", secure(s.attachConnector))
 	register(router, "DELETE", "/agents/:agent_id/connectors/:connector_id", secure(s.detachConnector))
 	register(router, "GET", "/internal/agents/:agent_id/toolset", secure(s.toolset))
+	if s.cfg.Connectors.Sheets != nil {
+		register(router, "GET", sheetsCallback, s.googleCallback)
+		register(router, "POST", "/mcp-connectors/:connector_id/sheets", secure(s.sheetAccount))
+	}
 	if gateway := s.cfg.Connectors.Gateway; gateway != nil {
 		api := *s.api
 		api.Auth.Identity = gateway.identity
@@ -59,6 +67,10 @@ func (s *Service) RegisterRoutes(router *gin.Engine) {
 		}
 		register(router, "GET", "/internal/mcp-gateway/agents/:agent_id/toolset", gatewayOnly(s.toolset))
 		register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/credential", gatewayOnly(s.issueGatewayCredential))
+		register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/composio", gatewayOnly(s.executeMarket))
+		if s.cfg.Connectors.Sheets != nil {
+			register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/sheets/read-range", gatewayOnly(s.readSheet))
+		}
 	}
 }
 

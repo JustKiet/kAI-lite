@@ -20,6 +20,7 @@ export interface NavRow {
   id: string;
   to: string;
   icon: LucideIcon;
+  leading?: ReactNode;
   title: string;
   detail?: ReactNode;
   /** What sits at the end of the row: a status, a marker. */
@@ -47,7 +48,7 @@ export function groupByScope<T extends Pick<Scope, 'visibility' | 'group_id'>>(
  * The list side of a list-and-detail screen: a header with the title, how many there are and the "New …" button, then the
  * rows in groups, or what stands in for them while loading, when loading failed, or when there is nothing yet.
  */
-export function ListPane({ title, count, actions, sections, selected, pending, failed, retry, empty }: {
+export function ListPane({ title, count, actions, sections, selected, pending, placeholder, failed, retry, empty }: {
   title: string;
   count?: number;
   actions?: ReactNode;
@@ -55,6 +56,7 @@ export function ListPane({ title, count, actions, sections, selected, pending, f
   /** The id of the open row. */
   selected?: string;
   pending?: boolean;
+  placeholder?: ReactNode;
   failed?: boolean;
   retry?: () => void;
   empty: { icon: LucideIcon; title: string; text: string };
@@ -62,7 +64,7 @@ export function ListPane({ title, count, actions, sections, selected, pending, f
   const t = useText();
   let body: ReactNode;
   if (pending) {
-    body = (
+    body = placeholder ?? (
       <VStack gap={2} role="status" aria-busy="true" aria-label={t('loading')}>
         {[0, 1, 2, 3, 4].map((index) => <Skeleton key={index} index={index} height={48} />)}
       </VStack>
@@ -82,7 +84,7 @@ export function ListPane({ title, count, actions, sections, selected, pending, f
     );
   } else {
     body = (
-      <VStack gap={2}>
+      <VStack gap={2} data-arrival={placeholder ? 'in-place' : undefined}>
         {sections.map((section) => (
           <List key={section.id} edge="outset" header={section.label ? <Text type="supporting" weight="medium">{section.label}</Text> : undefined}>
             {section.rows.map((row) => (
@@ -92,7 +94,7 @@ export function ListPane({ title, count, actions, sections, selected, pending, f
                 href={row.to}
                 label={row.title}
                 description={row.detail}
-                startContent={<Icon icon={row.icon} color="secondary" />}
+                startContent={row.leading ?? <Icon icon={row.icon} color="secondary" />}
                 endContent={row.trailing}
                 isSelected={row.id === selected}
               />

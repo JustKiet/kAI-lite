@@ -45,6 +45,11 @@ export const shellMessages = {
   close: ['Close', 'Đóng'],
   dismiss: ['Dismiss', 'Bỏ qua'],
 
+  'vault.read': ['Could not read your saved sign-in. You can sign in with your browser.', 'Không đọc được thông tin đăng nhập đã lưu. Bạn có thể đăng nhập qua trình duyệt.'],
+  'vault.save': ['Could not save your sign-in. You may need to sign in again after restarting.', 'Không lưu được thông tin đăng nhập. Bạn có thể cần đăng nhập lại sau khi khởi động lại.'],
+  'vault.cleanup': ['Could not remove the saved sign-in. Unlock your credential store and try again.', 'Không thể xóa thông tin đăng nhập đã lưu. Hãy mở khóa kho thông tin đăng nhập và thử lại.'],
+  'vault.retry': ['Retry removal', 'Thử xóa lại'],
+  'vault.forget': ['Forget account on this device', 'Quên tài khoản trên thiết bị này'],
   'gate.welcome': ['Sign in to kAI', 'Đăng nhập vào kAI'],
   'gate.welcomeBody': ['Use the account your workspace invited.', 'Dùng tài khoản đã được mời vào không gian làm việc.'],
   // Said around the sign-in card, a new pair each time the app opens. The punch is bold. Each fits on one line (e2e/sign-in.spec.ts).

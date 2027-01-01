@@ -65,10 +65,15 @@ export async function installFixture(page: Page, rich = false) {
 
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         async invoke(command: string, args: { rid: number } | Uint8Array, options?: { headers: { 'client-config': string } }) {
           const resource = 'rid' in args ? args.rid : 0;
           switch (command) {
+            case 'plugin:event|listen': return 1;
+            case 'plugin:event|unlisten': return;
+            case 'vault_warning': return null;
             case 'session_access':
               if (sessionStorage.getItem('fixture.removed')) throw 'account_removed';
               return sessionStorage.getItem('fixture.session') ? access : null;
