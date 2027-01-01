@@ -138,3 +138,14 @@ CREATE INDEX IF NOT EXISTS agent_mcp_connectors_connector_idx ON agent_mcp_conne
 CREATE INDEX IF NOT EXISTS mcp_connectors_shared_idx ON mcp_connectors (visibility, organization_id, group_id);
 CREATE INDEX IF NOT EXISTS agent_oauth_flows_expiry_idx ON agent_oauth_flows (expires_at);
 CREATE INDEX IF NOT EXISTS agent_blob_deletes_due_idx ON agent_blob_deletes (delete_after);
+
+-- Nonces of signed gateway requests, kept until the signature expires.
+CREATE TABLE IF NOT EXISTS gateway_requests (
+    nonce text PRIMARY KEY,
+    expires_at timestamptz NOT NULL
+);
+
+-- Composio's Google Sheets app replaced the built-in connector. Deleting a
+-- connector also detaches it from its agents.
+DROP TABLE IF EXISTS sheets_links, sheets_requests;
+DELETE FROM mcp_connectors WHERE is_builtin AND builtin_key = 'sheets';

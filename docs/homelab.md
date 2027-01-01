@@ -75,6 +75,7 @@ access private. Use mode 0400 readable by container UID 65532 for Go and
 - INTERNAL_SIGNING_KEY must match across trusted callers. Use an independent MCP_GATEWAY_SIGNING_KEY
   across the gateway, Calendar and Agent Management. Give each S3 client only
   its own bucket. LITELLM_API_KEY is for the configured OpenAI endpoint.
+- For Google Sheets and other apps follow the [Composio marketplace guide](composio-marketplace.md).
 - Follow [Google account linking](../services/svc-identity/GOOGLE.md).
   Use a separate Desktop client. Supply GOOGLE_CLIENT_ID to Identity and
   the native app. If the Desktop client includes GOOGLE_CLIENT_SECRET, provide it privately to the native process only. Render the PEM with JSON newline escapes. GOOGLE_USER_LINKS

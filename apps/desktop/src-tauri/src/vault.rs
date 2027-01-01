@@ -1,7 +1,15 @@
-use secret_service::{EncryptionType, Error, SecretService};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
-use tokio::time::timeout;
+use std::time::Duration;
+use tokio::sync::Mutex;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+#[path = "vault/macos.rs"]
+mod native;
+#[cfg(windows)]
+#[path = "vault/windows.rs"]
+mod native;
 
 /// The account that signed in last. After a sign-out or an expired session only the token goes, so the browser can
 /// still be pointed at the same account.
@@ -12,120 +20,206 @@ pub struct Remembered {
     pub refresh_token: Option<String>,
 }
 
-/// Keeps the remembered account in the system keyring. Without a usable keyring kAI still works, but asks the browser
-/// again after a restart.
-pub enum Vault {
-    /// One entry per backend and client, so separate deployments don't overwrite each other.
-    Keyring { deployment: String },
-    #[cfg(test)]
-    Memory(tokio::sync::Mutex<Option<String>>),
+enum Operation {
+    Read,
+    Write(String),
+    Delete,
 }
 
-// Long enough to answer the keyring's unlock prompt.
-const PATIENCE: Duration = Duration::from_secs(60);
+type Reply = Result<Option<Vec<u8>>, ()>;
+
+#[cfg(target_os = "linux")]
+async fn perform(id: &str, op: Operation) -> Reply {
+    match op {
+        Operation::Read => linux::read(id).await.map_err(|_| ()),
+        Operation::Write(text) => linux::write(id, &text).await.map(|_| None).map_err(|_| ()),
+        Operation::Delete => linux::delete(id).await.map(|_| None).map_err(|_| ()),
+    }
+}
+
+#[cfg(any(target_os = "macos", windows))]
+async fn perform(deployment: &str, op: Operation) -> Reply {
+    use sha2::{Digest, Sha256};
+    // Bound the name and preserve case-sensitive deployment isolation on Windows.
+    let id = format!("{:x}", Sha256::digest(deployment.as_bytes()));
+    // A timed-out OS dialog may still finish. Hold the lock through the blocking
+    // call so a late write cannot overtake a subsequent sign-out.
+    static LOCK: Mutex<()> = Mutex::const_new(());
+    let guard = LOCK.lock().await;
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        match op {
+            Operation::Read => native::read(&id),
+            Operation::Write(text) => native::write(&id, &text).map(|_| None),
+            Operation::Delete => native::delete(&id).map(|_| None),
+        }
+    })
+    .await
+    .map_err(|_| ())?
+}
+
+enum Store {
+    System(String),
+    #[cfg(test)]
+    Memory(Option<Vec<u8>>),
+    #[cfg(test)]
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Warning {
+    Read,
+    Save,
+    Cleanup,
+}
+
+pub struct Vault {
+    state: Mutex<(Store, Option<Warning>)>,
+    notify: Box<dyn Fn(Option<Warning>) + Send + Sync>,
+}
 
 impl Vault {
-    pub async fn load(&self) -> Option<Remembered> {
-        let text = match self {
-            Self::Keyring { deployment } => settle("read", read(deployment)).await.flatten(),
-            #[cfg(test)]
-            Self::Memory(kept) => kept.lock().await.clone(),
+    pub fn new(
+        deployment: String,
+        notify: impl Fn(Option<Warning>) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            state: Mutex::new((Store::System(deployment), None)),
+            notify: Box::new(notify),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn memory() -> Self {
+        Self {
+            state: Mutex::new((Store::Memory(None), None)),
+            notify: Box::new(|_| {}),
+        }
+    }
+
+    async fn run(&self, op: Operation) -> Option<Remembered> {
+        let mut state = self.state.lock().await;
+        let failure = match &op {
+            // Never resume an older record after rotation or cleanup failed.
+            Operation::Read if matches!(state.1, Some(Warning::Save | Warning::Cleanup)) => {
+                return None;
+            }
+            Operation::Read => Warning::Read,
+            Operation::Write(_) => Warning::Save,
+            Operation::Delete => Warning::Cleanup,
         };
-        serde_json::from_str(&text?).ok()
+        let result = match &mut state.0 {
+            Store::System(id) => tokio::time::timeout(Duration::from_secs(60), perform(id, op))
+                .await
+                .unwrap_or(Err(())),
+            #[cfg(test)]
+            Store::Memory(record) => match op {
+                Operation::Read => Ok(record.clone()),
+                Operation::Write(text) => {
+                    *record = Some(text.into_bytes());
+                    Ok(None)
+                }
+                Operation::Delete => {
+                    *record = None;
+                    Ok(None)
+                }
+            },
+            #[cfg(test)]
+            Store::Unavailable => Err(()),
+        }
+        .and_then(|bytes| {
+            bytes
+                .map(|b| serde_json::from_slice(&b).map_err(|_| ()))
+                .transpose()
+        });
+        // If a rotated token no longer fits, remove the consumed entry rather
+        // than letting the next launch try to reuse it. Keep the save warning.
+        if result.is_err() && failure == Warning::Save {
+            match &state.0 {
+                Store::System(id) => {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        perform(id, Operation::Delete),
+                    )
+                    .await;
+                }
+                #[cfg(test)]
+                _ => {}
+            }
+        }
+        let warning = result.is_err().then_some(failure);
+        if state.1 != warning {
+            state.1 = warning;
+            (self.notify)(warning);
+        }
+        result.ok().flatten()
+    }
+
+    pub async fn load(&self) -> Option<Remembered> {
+        self.run(Operation::Read).await
     }
 
     pub async fn save(&self, account: &Remembered) {
-        let Ok(text) = serde_json::to_string(account) else {
-            return;
-        };
-        match self {
-            Self::Keyring { deployment } => {
-                settle("save", write(deployment, &text)).await;
-            }
-            #[cfg(test)]
-            Self::Memory(kept) => *kept.lock().await = Some(text),
-        }
+        let text = serde_json::to_string(account).expect("account contains only strings");
+        self.run(Operation::Write(text)).await;
     }
 
     pub async fn forget(&self) {
-        match self {
-            Self::Keyring { deployment } => {
-                settle("clear", delete(deployment)).await;
-            }
-            #[cfg(test)]
-            Self::Memory(kept) => *kept.lock().await = None,
-        }
+        self.run(Operation::Delete).await;
     }
-}
 
-async fn settle<T>(action: &str, work: impl Future<Output = Result<T, Error>>) -> Option<T> {
-    match timeout(PATIENCE, work).await {
-        Ok(Ok(value)) => Some(value),
-        Ok(Err(error)) => {
-            eprintln!("Could not {action} the remembered account: {error}");
-            None
-        }
-        Err(_) => {
-            eprintln!("Could not {action} the remembered account: the keyring did not answer");
-            None
-        }
+    pub async fn warning(&self) -> Option<Warning> {
+        self.state.lock().await.1
     }
-}
-
-fn attributes(deployment: &str) -> HashMap<&str, &str> {
-    HashMap::from([("application", "kai-desktop"), ("deployment", deployment)])
-}
-
-async fn read(deployment: &str) -> Result<Option<String>, Error> {
-    let service = SecretService::connect(EncryptionType::Dh).await?;
-    let found = service.search_items(attributes(deployment)).await?;
-    let Some(item) = found.unlocked.first().or(found.locked.first()) else {
-        return Ok(None);
-    };
-    if item.is_locked().await? {
-        item.unlock().await?;
-    }
-    Ok(String::from_utf8(item.get_secret().await?).ok())
-}
-
-async fn write(deployment: &str, text: &str) -> Result<(), Error> {
-    let service = SecretService::connect(EncryptionType::Dh).await?;
-    let collection = service.get_default_collection().await?;
-    if collection.is_locked().await? {
-        collection.unlock().await?;
-    }
-    collection
-        .create_item(
-            "kAI Desktop sign-in",
-            attributes(deployment),
-            text.as_bytes(),
-            true,
-            "application/json",
-        )
-        .await?;
-    Ok(())
-}
-
-async fn delete(deployment: &str) -> Result<(), Error> {
-    let service = SecretService::connect(EncryptionType::Dh).await?;
-    let found = service.search_items(attributes(deployment)).await?;
-    for item in found.unlocked.iter().chain(&found.locked) {
-        item.delete().await?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn failed_mutations_block_stale_reads_until_repaired() {
+        let vault = Vault::memory();
+        assert_eq!(vault.load().await, None);
+        assert!(vault.warning().await.is_none());
+        vault.state.lock().await.0 = Store::Unavailable;
+        assert_eq!(vault.load().await, None);
+        assert!(matches!(vault.warning().await, Some(Warning::Read)));
+        let account = Remembered {
+            refresh_token: Some("rotated".into()),
+            ..Default::default()
+        };
+        vault.save(&account).await;
+        vault.state.lock().await.0 = Store::Memory(Some(
+            br#"{"name":"old","email":null,"refresh_token":"consumed"}"#.to_vec(),
+        ));
+        assert_eq!(vault.load().await, None);
+        assert!(matches!(vault.warning().await, Some(Warning::Save)));
+        vault.save(&account).await;
+        assert_eq!(vault.load().await, Some(account));
+        vault.state.lock().await.0 = Store::Unavailable;
+        vault.forget().await;
+        assert!(matches!(vault.warning().await, Some(Warning::Cleanup)));
+        vault.state.lock().await.0 = Store::Memory(None);
+        vault.forget().await;
+        assert!(vault.warning().await.is_none());
+    }
+
     /// Uses the real login keyring, so it only runs when asked: `cargo test -- --ignored`.
     #[tokio::test]
     #[ignore]
     async fn keeps_replaces_and_forgets_in_the_system_keyring() {
-        let vault = Vault::Keyring {
-            deployment: format!("test-{}", std::process::id()),
-        };
+        let id = format!(
+            "test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let vault = Vault::new(id.clone(), |_| {});
+        let other = Vault::new(format!("{id}-other"), |_| {});
         assert_eq!(vault.load().await, None);
         let mut account = Remembered {
             name: "Test".into(),
@@ -133,10 +227,15 @@ mod tests {
             refresh_token: Some("first".into()),
         };
         vault.save(&account).await;
+        assert_eq!(Vault::new(id, |_| {}).load().await, Some(account.clone()));
+        assert_eq!(other.load().await, None);
+        assert!(other.warning().await.is_none());
+        account.name = "Kiệt".into();
         account.refresh_token = Some("second".into());
         vault.save(&account).await;
         assert_eq!(vault.load().await, Some(account));
         vault.forget().await;
+        assert!(vault.warning().await.is_none());
         assert_eq!(vault.load().await, None);
     }
 }

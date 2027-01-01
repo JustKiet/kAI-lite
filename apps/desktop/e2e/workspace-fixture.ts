@@ -16,6 +16,9 @@ import type { Page } from '@playwright/test';
  * `behave()` makes the service misbehave on purpose and `release()` lets held answers go.
  */
 export interface WorkspaceFixtureOptions {
+  marketInstalled?: boolean;
+  marketPublic?: boolean;
+  marketManyTools?: boolean;
   seed?: 'minimal' | 'full' | 'empty';
   /** Sign in as an organization admin, who may share with everyone. */
   admin?: boolean;
@@ -137,6 +140,16 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
       }),
     ] : [connector('oauth', 'Provider connector', 'provider', { tools: [] })];
 
+    if (config.marketInstalled) connectors.push(connector('market-test', 'GitHub · Composio', 'cp-github', {
+      is_builtin: true, builtin_key: 'composio:github', has_credential: true, auth_status: 'connected',
+      tools: [
+        ...(config.marketManyTools
+          ? Array.from({ length: 8 }, (_, i) => tool(`FETCH_MESSAGE_BY_MESSAGE_ID_WITH_ATTACHMENTS_${i}`, 'Read message'))
+          : []),
+        tool('GET_ISSUE', 'Read issue'), tool('DELETE_ISSUE', 'Delete issue'),
+      ],
+    }));
+
     // ---- skills ----
     const skillMd = (name: string, text: string) => `---\nname: ${name}\n---\n${text}`;
     let skills: Row[] = empty || !full ? [] : [
@@ -193,6 +206,7 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
     const attachedConnectors: Record<string, { connector: string; enabled_tools: string[] | null }[]> = full
       ? { research: [{ connector: 'documents', enabled_tools: null }], contracts: [{ connector: 'docs', enabled_tools: ['search_pages', 'read_page'] }, { connector: 'jira', enabled_tools: null }] }
       : {};
+    if (config.marketInstalled) (attachedConnectors.research ??= []).push({ connector: 'market-test', enabled_tools: ['GET_ISSUE'] });
 
     // ---- documents, uploads and chat (the Documents tests in this spec) ----
     let archiveStored = false;
@@ -376,6 +390,43 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
 
       // ---- connectors ----
       const tools = [tool('read_summary', 'Read a summary')];
+      if (path === '/mcp-connectors/marketplace/catalog' && config.marketPublic) {
+        return json({ items: [{ slug: 'weather', name: 'Weather', meta: { description: 'Forecasts' } }] });
+      }
+      if (path === '/mcp-connectors/marketplace/preview/weather' && read) {
+        return json({ auth_type: 'none', tools: [tool('FORECAST', 'Daily forecast')] });
+      }
+      if (path === '/mcp-connectors/marketplace/install/weather') {
+        connectors.push(connector('weather-test', 'Weather · Composio', 'cp-weather', {
+          is_builtin: true, builtin_key: 'composio:weather', auth_type: 'none', auth_status: 'not_required',
+          tools: [tool('FORECAST', 'Daily forecast')],
+        }));
+        return json({ id: 'weather-test', auth_type: 'none' });
+      }
+      if (path === '/mcp-connectors/marketplace/catalog') {
+        const response = json({ items: [{ slug: 'github', name: 'GitHub', meta: { description: 'Manage repositories' } }] });
+        return behave.holdLists ? { ...response, hold: 'lists' } : response;
+      }
+      if (path === '/mcp-connectors/marketplace/preview/github' && read) {
+        const tools = [tool('GET_ISSUE', 'Read issue'), tool('DELETE_ISSUE', 'Delete issue')];
+        if (config.marketManyTools) {
+          for (let i = 1; i <= 24; i++) tools.push(tool(`ACTION_${i}`, `Repository action ${i}`));
+        }
+        const response = json({ auth_type: 'oauth2', tools });
+        return behave.holdDetail ? { ...response, hold: 'detail' } : response;
+      }
+      if (path === '/mcp-connectors/marketplace/install/github') {
+        connectors.push(connector('market-test', 'GitHub · Composio', 'cp-github', {
+          is_builtin: true, builtin_key: 'composio:github', tools: [tool('GET_ISSUE', 'Read issue'), tool('DELETE_ISSUE', 'Delete issue')],
+        }));
+        return json({ id: 'market-test', auth_type: 'oauth2' });
+      }
+      if (path === '/mcp-connectors/market-test/composio') {
+        const app = connectors.find((row) => row.id === 'market-test')!;
+        app.has_credential = body?.action !== 'disconnect';
+        app.auth_status = body?.action === 'check' ? 'connected' : 'needs_auth';
+        return json(body?.action === 'start' ? { url: 'https://connect.composio.dev/link/test' } : {});
+      }
       if (path === '/mcp-connectors') {
         if (read) {
           if (behave.failLists) return failed();
@@ -512,11 +563,16 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
     let next = 1;
     Object.assign(window, {
       isTauri: true,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
       __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
         async invoke(command: string, args: Body | Uint8Array, invokeOptions?: { headers: Record<string, string> }) {
           const result = () => ({ access_token: 'workspace-fixture', profile, scopes });
           const rid = Number('rid' in args ? args.rid : 0);
           switch (command) {
+            case 'plugin:event|listen': return 1;
+            case 'plugin:event|unlisten': return;
+            case 'vault_warning': return null;
             case 'session_access': return access ? result() : null;
             case 'sign_in': access = true; return result();
             case 'sign_out': access = false; return;

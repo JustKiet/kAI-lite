@@ -15,6 +15,8 @@ const steps = 12;
 
 const sidePanel = '.astryx-layout-panel';
 const placeholder = '.astryx-skeleton';
+// A region replacing its own placeholders fades as a unit. Keep its rows anchored.
+const inPlace = '[data-arrival="in-place"]';
 const item = 'li, tbody tr, .astryx-side-nav-item, .astryx-clickable-card';
 /** Menus and dialogs have their own entrance, and the lists and tables in a reply are text that is being written. */
 const notItem = ':is([popover], dialog, [role="menu"], [role="listbox"]) *, article :is(li, tr)';
@@ -32,7 +34,7 @@ function settle(element: Element) {
 /** The rows and cards in `roots`, in order. A card in a row moves with the row. */
 function enterItems(roots: Element[]) {
   const found = roots.flatMap((root) => [...(root.matches(item) ? [root] : []), ...root.querySelectorAll(item)])
-    .filter((element) => !element.matches(notItem));
+    .filter((element) => !element.matches(notItem) && !element.closest(inPlace));
   const all = new Set(found);
   const within = (element: Element) => {
     for (let node = element.parentElement; node; node = node.parentElement) if (all.has(node)) return true;
@@ -78,7 +80,7 @@ function enterArrivals(changes: MutationRecord[]) {
   const loaded = new Set(changes.filter((change) => [...change.removedNodes].some(holdsPlaceholder)).map((change) => change.target));
   for (const { node, target } of arrived) {
     if (node.matches(sidePanel) && !node.previousElementSibling) slide(node, 'start');
-    else if (loaded.has(target) && !holdsPlaceholder(node) && !node.matches(item)) rise(node);
+    else if (loaded.has(target) && !node.closest(inPlace) && !holdsPlaceholder(node) && !node.matches(item)) rise(node);
   }
   enterItems([...new Set(arrived.map(({ node }) => node))]);
 }

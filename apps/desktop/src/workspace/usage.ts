@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Client } from '../platform/client';
-import type { AgentConnector, AgentRecord, Skill } from '../platform/workspace';
+import type { AgentConnector, Skill } from '../platform/workspace';
 
 /**
  * Which agents use a skill or a connector. The server has no "used by" endpoint, so this reads each visible
@@ -17,28 +17,34 @@ export function useAgentUsage(client: Client, kind: 'skill' | 'connector', targe
     enabled: Boolean(target && list),
     staleTime: 30_000,
     queryFn: async () => {
-      const found = new Set<string>();
+      const found = new Map<string, string[]>();
+      let incomplete = false;
       let next = 0;
       async function worker() {
         while (next < list!.length) {
           const agent = list![next++];
           try {
-            const attached = kind === 'skill' ? await client.agentSkills(agent.id) : await client.agentConnectors(agent.id);
-            const used = kind === 'skill'
-              ? (attached as Skill[]).some((skill) => skill.id === target)
-              : (attached as AgentConnector[]).some((link) => link.connector.id === target);
-            if (used) found.add(agent.id);
+            if (kind === 'skill') {
+              const skills: Skill[] = await client.agentSkills(agent.id);
+              if (skills.some((skill) => skill.id === target)) found.set(agent.id, []);
+            } else {
+              const links: AgentConnector[] = await client.agentConnectors(agent.id);
+              const link = links.find((entry) => entry.connector.id === target);
+              if (link) found.set(agent.id, link.enabled_tools ?? []);
+            }
           } catch {
-            // An agent the person can no longer read simply isn't counted.
+            incomplete = true;
           }
         }
       }
       await Promise.all(Array.from({ length: Math.min(4, list!.length) }, worker));
-      return list!.filter((agent) => found.has(agent.id));
+      return { agents: list!.filter((agent) => found.has(agent.id)), grants: found, incomplete };
     },
   });
   return {
-    agents: usage.data as AgentRecord[] | undefined,
+    agents: usage.data?.agents,
+    grants: usage.data?.grants,
+    incomplete: usage.data?.incomplete,
     pending: agents.isPending || (Boolean(list) && usage.isPending),
     failed: agents.isError || usage.isError,
   };

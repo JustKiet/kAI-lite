@@ -1,3 +1,4 @@
+import { listen } from '@tauri-apps/api/event';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
 export interface Profile {
@@ -59,4 +60,22 @@ export function signOut() {
 
 export function isAccessError(error: unknown) {
   return error === 'account_removed' || error === 'session_expired' || error === 'no_access';
+}
+
+export type VaultWarning = 'read' | 'save' | 'cleanup' | null;
+
+export async function watchVault(update: (warning: VaultWarning) => void) {
+  let changed = false;
+  const stop = await listen<VaultWarning>('vault-warning', ({ payload }) => {
+    changed = true;
+    update(payload);
+  });
+  void invoke<VaultWarning>('vault_warning').then((warning) => {
+    if (!changed) update(warning);
+  }, () => update('read'));
+  return stop;
+}
+
+export function forgetAccount() {
+  return invoke<void>('forget_account');
 }

@@ -138,6 +138,9 @@ func (s *Service) testConnector(w http.ResponseWriter, r *http.Request, p auth.P
 	if err != nil {
 		return err
 	}
+	if c.market() {
+		return httpapi.Forbidden()
+	}
 	var secret string
 	if common.Value(c.AuthType) != "none" && !c.Builtin {
 		grant, err := s.credentialGrant(ctx, c.ID, p, false, nil)

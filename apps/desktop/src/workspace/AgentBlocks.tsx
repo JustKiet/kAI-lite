@@ -20,8 +20,9 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { TextArea } from '@astryxdesign/core/TextArea';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Plug, Plus, Sparkle, X } from 'lucide-react';
-import type { ReactNode, RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import type { WorkspaceIdentity } from '../platform/session';
+import { displayToolName, matchesToolName } from '../platform/toolName';
 import type { AgentRecord, Scope, Skill } from '../platform/workspace';
 import { toolsOf, type Access, type ConnectorDraft, type Draft } from './agent-draft';
 import { ConnectionLabel, Block, Facts, ScopeLabel, StatusLabel, rowsFor, toolsText, useScopes } from './parts';
@@ -214,7 +215,7 @@ export function ConnectorHeading({ connector, name, tools, total, plain }: {
       <VStack gap={1}>
         <Text weight="medium">{name}</Text>
         <HStack gap={2} vAlign="center" wrap="wrap">
-          {connector?.is_builtin && <Text type="supporting" color="secondary">{t('ws.conn.builtIn')}</Text>}
+          {connector?.is_builtin && !connector.builtin_key?.startsWith('composio:') && <Text type="supporting" color="secondary">{t('ws.conn.builtIn')}</Text>}
           {connector && <ConnectionLabel connector={connector} quiet />}
           <Text type="supporting" color="secondary">{toolsText(t, tools, total, plain)}</Text>
         </HStack>
@@ -229,8 +230,12 @@ function ConnectorRow({ entry, connector, change, remove, onConnect }: {
 }) {
   const t = useText();
   const name = connector?.name ?? entry.id;
+  const [filter, setFilter] = useState('');
+  const market = connector?.builtin_key?.startsWith('composio:');
   const known = (connector?.tools ?? []).map((tool) => tool.name);
   const tools = [...new Set([...known, ...entry.picked])];
+  const picked = new Set(entry.picked);
+  const allSelected = known.every((tool) => picked.has(tool));
 
   function choose(mode: Access) {
     change({ mode, picked: mode === 'only' && entry.picked.length === 0 ? known : entry.picked });
@@ -239,17 +244,30 @@ function ConnectorRow({ entry, connector, change, remove, onConnect }: {
   return (
     <Collapsible value={entry.id} trigger={<ConnectorHeading connector={connector} name={name} tools={toolsOf(entry)} total={known.length} />}>
       <VStack gap={4} paddingBlockStart={2}>
-        {connector && needsAccount(connector) && <ConnectBanner connector={connector} onConnect={() => onConnect(connector)} />}
-        <RadioList label={t('ws.access.label', { name })} value={entry.mode} onChange={(mode) => choose(mode as Access)}>
-          <RadioListItem value="all" label={t('ws.access.all')} />
-          <RadioListItem value="only" label={t('ws.access.only')} />
-          <RadioListItem value="none" label={t('ws.access.none')} />
-        </RadioList>
-        {entry.mode === 'only' && (
+        {!market && connector && needsAccount(connector) && <ConnectBanner connector={connector} onConnect={() => onConnect(connector)} />}
+        {market && <Text type="supporting">{t('ws.market.access')}</Text>}
+        {market ? (
+          known.length > 0 && (
+            <CheckboxInput label={t('ws.market.selectAll', { count: known.length })}
+              value={allSelected || (picked.size ? 'indeterminate' : false)}
+              onChange={(on) => change({ mode: 'only', picked: on ? known : [] })} />
+          )
+        ) : (
+          <RadioList label={t('ws.access.label', { name })} value={entry.mode} onChange={(mode) => choose(mode as Access)}>
+            <RadioListItem value="all" label={t('ws.access.all')} />
+            <RadioListItem value="only" label={t('ws.access.only')} />
+            <RadioListItem value="none" label={t('ws.access.none')} />
+          </RadioList>
+        )}
+        {market && tools.length > 8 &&
+          <TextInput label={t('ws.market.filter')} value={filter} onChange={setFilter} />}
+        {(market || entry.mode === 'only') && (
           <Grid columns={{ minWidth: 224 }} gap={2}>
-            {tools.map((tool) => (
-              <CheckboxInput key={tool} label={tool} value={entry.picked.includes(tool)}
-                onChange={(on) => change({ picked: on ? [...entry.picked, tool] : entry.picked.filter((item) => item !== tool) })} />
+            {tools.filter((tool) => matchesToolName(tool, filter)).map((tool) => (
+              <VStack key={tool} style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+                <CheckboxInput label={displayToolName(tool)} value={picked.has(tool)}
+                  onChange={(on) => change({ mode: 'only', picked: on ? [...entry.picked, tool] : entry.picked.filter((item) => item !== tool) })} />
+              </VStack>
             ))}
           </Grid>
         )}
@@ -282,8 +300,8 @@ export function ConnectorsBlock({ draft, patch, catalog, known, open, setOpen, o
       )}
       <AddMenu label={t('ws.addConnector', { count: available.length })} isDisabled={failed || available.length === 0}
         items={available.map((item) => ({
-          id: item.id, label: item.name, icon: connectorIcon(item), description: item.is_builtin ? t('ws.conn.builtIn') : undefined,
-          onClick: () => { patch({ connectors: [...draft.connectors, { id: item.id, mode: 'all', picked: [] }] }); setOpen(new Set([...open, item.id])); },
+          id: item.id, label: item.name, icon: connectorIcon(item), description: item.is_builtin && !item.builtin_key?.startsWith('composio:') ? t('ws.conn.builtIn') : undefined,
+          onClick: () => { patch({ connectors: [...draft.connectors, { id: item.id, mode: item.builtin_key?.startsWith('composio:') ? 'only' : 'all', picked: [] }] }); setOpen(new Set([...open, item.id])); },
         }))} />
     </Block>
   );

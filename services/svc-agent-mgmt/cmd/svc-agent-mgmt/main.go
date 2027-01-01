@@ -92,11 +92,12 @@ func run(logger *slog.Logger) error {
 	if os.Getenv("DATABASE_URL") == "" {
 		return errors.New("DATABASE_URL is required")
 	}
-	db, err := database.Open(startup, os.Getenv("DATABASE_URL"))
+	db, pool, err := database.OpenWithPool(startup, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	connectors.Market = mcpconnector.NewMarketplace(pool, os.Getenv("COMPOSIO_API_KEY"))
 	if err := waitForStorage(startup, storage); err != nil {
 		return err
 	}

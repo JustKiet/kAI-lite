@@ -16,9 +16,16 @@ import (
 var schemaDDL string
 
 func Open(ctx context.Context, dsn string) (*ent.Client, error) {
+	client, _, err := OpenWithPool(ctx, dsn)
+	return client, err
+}
+
+// OpenWithPool exposes the same pool for row-locked provider transactions.
+// Closing the Ent client also closes the pool.
+func OpenWithPool(ctx context.Context, dsn string) (*ent.Client, *sql.DB, error) {
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
-		return nil, errors.New("invalid agent database configuration")
+		return nil, nil, errors.New("invalid agent database configuration")
 	}
 	db.SetMaxOpenConns(12)
 	db.SetMaxIdleConns(4)
@@ -35,7 +42,7 @@ func Open(ctx context.Context, dsn string) (*ent.Client, error) {
 	}
 	if err != nil {
 		_ = db.Close()
-		return nil, err
+		return nil, nil, err
 	}
-	return ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), nil
+	return ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), db, nil
 }

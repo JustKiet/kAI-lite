@@ -1,5 +1,9 @@
 # MCP gateway
 
+See the [Composio marketplace](composio-marketplace.md) to install apps and choose individual actions for saved agents.
+
+Apps such as Google Sheets come from the [Composio marketplace](composio-marketplace.md). Agent Management authorizes and executes each of their tool calls.
+
 `svc-mcp-gateway` hosts Calendar and Exa tools with FastMCP and makes upstream MCP calls for every user-configured connector. The Agent Compose overlay starts it on the service network. Tool names retain the `<connector-slug>_<tool>` format and existing connector attachments use their stored built-in keys.
 
 The worker sends `X-Kai-Agent-ID` and a signed `X-Platform-Identity` for the acting user to `/mcp`. The gateway checks the user's agent toolset and enforces the attachment's tool allowlist on listing and invocation. A run with no agent sends `default`, whose only connector is web search (`exa`). It has no Documents or Calendar tools: a run that can read private documents or the calendar should not also be able to send queries to a third-party search service, because of prompt-injection exfiltration. Adding a built-in means adding its key to `defaultAgentBuiltins` in Agent Management. See [Default agent](agent.md#default-agent) for what still reaches such a run. Duplicate connector slugs are skipped to avoid routing an ambiguous tool name to the wrong connector. Agent Management stores the connector catalog, attachments, encrypted credentials, OAuth registrations and callbacks. It authenticates gateway credential grants with a separate key and binds each grant to the acting user, agent, connector and current upstream URL.

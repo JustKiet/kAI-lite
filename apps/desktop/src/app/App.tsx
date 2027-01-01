@@ -1,3 +1,4 @@
+import { Banner } from '@astryxdesign/core/Banner';
 import { Center } from '@astryxdesign/core/Center';
 import { Spinner } from '@astryxdesign/core/Spinner';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -8,7 +9,7 @@ import { adminAccess } from '../admin/model';
 import { ChatRuns } from '../chat/runs';
 import { createClient } from '../platform/client';
 import {
-  desktop, isAccessError, rememberedAccount, resumeSession, sessionAccess, signIn, signInMethod, signOut, type Access, type WorkspaceIdentity, type SignInMethod,
+  forgetAccount, watchVault, type VaultWarning, desktop, isAccessError, rememberedAccount, resumeSession, sessionAccess, signIn, signInMethod, signOut, type Access, type WorkspaceIdentity, type SignInMethod,
 } from '../platform/session';
 import { useAccount, useAccountIdentity } from '../settings/account';
 import { useConsentPrompt } from '../settings/data';
@@ -39,6 +40,12 @@ export function App() {
   useApplyPreferences();
   const [error, setError] = useState<unknown>();
   const [method, setMethod] = useState<SignInMethod>();
+  const [warning, setWarning] = useState<VaultWarning>(null);
+  useEffect(() => {
+    if (!desktop) return;
+    const stop = watchVault(setWarning).catch(() => setWarning('read'));
+    return () => { void stop.then((unsubscribe) => unsubscribe?.()); };
+  }, []);
   const [remembered, setRemembered] = useState<string>();
   const locale = (identity?.profile.settings?.locale ?? navigator.language).startsWith('vi') ? 'vi' : 'en';
 
@@ -106,6 +113,18 @@ export function App() {
     }
   }
 
+  async function forget() {
+    setStatus('loading');
+    try {
+      await forgetAccount();
+      await recall();
+    } catch {
+      setWarning('cleanup');
+    } finally {
+      setStatus('idle');
+    }
+  }
+
   async function logOut() {
     setIdentity(undefined);
     setError(undefined);
@@ -126,7 +145,12 @@ export function App() {
         )}
         {/* It stays until it has lifted off the app, and keeps saying "Signing in…" on the way. */}
         {(!identity || gateShown) && (
-          <Gate leaving={Boolean(identity)} onLeft={gateLeft} status={identity ? 'resuming' : status} error={error} logIn={logIn} desktop={desktop} method={method} remembered={remembered} />
+          <Gate warning={warning} forget={forget} leaving={Boolean(identity)} onLeft={gateLeft} status={identity ? 'resuming' : status} error={error} logIn={logIn} desktop={desktop} method={method} remembered={remembered} />
+        )}
+        {identity && warning && (
+          <div style={{ position: 'fixed', bottom: 16, right: 16, maxWidth: 'min(400px, 90vw)', zIndex: 100 }}>
+            <Banner role="alert" status="warning" title={appMessages(locale)['vault.' + warning]} container="card" />
+          </div>
         )}
       </IntlProvider>
     </AstryxProviders>

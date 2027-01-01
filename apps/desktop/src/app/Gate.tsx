@@ -69,10 +69,12 @@ const errorMessages: Record<string, string> = {
  * Full-page states before the app: loading, signing in, error, removed and no access. None is blank. The sign-in card
  * floats on the page beside a rounded panel of silk. A narrow window has only the card, on the silk.
  */
-export function Gate({ status, error, logIn, desktop, method, remembered, leaving, onLeft }: {
+export function Gate({ warning, forget, status, error, logIn, desktop, method, remembered, leaving, onLeft }: {
   status: GateStatus; error: unknown; logIn: (another?: boolean) => void; desktop: boolean; method?: SignInMethod;
   /** The name of the account that can continue. */
   remembered?: string;
+  warning?: import('../platform/session').VaultWarning;
+  forget?: () => void;
   /** Someone is signed in: this lifts away off the app, and says when it has. */
   leaving: boolean;
   onLeft: () => void;
@@ -133,6 +135,9 @@ export function Gate({ status, error, logIn, desktop, method, remembered, leavin
               </HStack>
             ) : !code && <Text color="secondary">{t(desktop ? body : 'appOnly')}</Text>}
           </VStack>
+          {!checking && warning && (
+            <Banner role="alert" status="warning" title={t('vault.' + warning)} container="card" />
+          )}
           {!checking && code && (
             <Banner
               role="alert"
@@ -159,6 +164,9 @@ export function Gate({ status, error, logIn, desktop, method, remembered, leavin
                 <Appear shown={!busy}>
                   <Button label={t('gate.anotherAccount')} variant="ghost" size="lg" width="100%" onClick={() => logIn(true)} />
                 </Appear>
+              )}
+              {!busy && forget && (remembered || warning) && (
+                <Button label={t(warning === 'cleanup' ? 'vault.retry' : 'vault.forget')} variant="ghost" onClick={forget} />
               )}
               {signingIn && <Text color="secondary" role="status">{t('openingBrowser')}</Text>}
             </VStack>

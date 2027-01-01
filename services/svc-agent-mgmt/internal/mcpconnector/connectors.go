@@ -27,6 +27,7 @@ import (
 )
 
 type ConnectorConfig struct {
+	Market        *Marketplace
 	Gateway       *GatewayConfig
 	PublicURL     string
 	ReturnOrigins []string
@@ -127,6 +128,12 @@ func (c connector) headers() (string, string) {
 }
 
 func (c connector) authStatus(cred credential) string {
+	if c.market() && common.Value(c.AuthType) != "none" {
+		if cred.Active {
+			return "connected"
+		}
+		return "needs_auth"
+	}
 	switch {
 	case c.Builtin || common.Value(c.AuthType) == "none":
 		return "not_required"
@@ -197,6 +204,9 @@ func (s *Service) requireConnector(ctx context.Context, db *ent.Client, id strin
 		if manage {
 			return c, httpapi.Conflict("Built-in connectors cannot be changed")
 		}
+		if c.market() {
+			return c, nil
+		}
 		if catalog, err := s.cfg.Connectors.Gateway.builtins(ctx, p.UserID); err == nil {
 			item, enabled := catalog[*c.BuiltinKey]
 			if !enabled {
@@ -260,7 +270,7 @@ func (s *Service) listConnectors(w http.ResponseWriter, r *http.Request, p auth.
 	result := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		c := connectorFromRow(row)
-		if c.Builtin && catalogErr == nil {
+		if c.Builtin && !c.market() && catalogErr == nil {
 			item, enabled := catalog[common.Value(c.BuiltinKey)]
 			if !enabled {
 				continue
@@ -595,6 +605,9 @@ func (s *Service) deleteCredential(w http.ResponseWriter, r *http.Request, p aut
 	c, err := s.requireConnector(ctx, s.db, r.PathValue("connector_id"), p, false)
 	if err != nil {
 		return err
+	}
+	if c.market() {
+		return httpapi.Forbidden()
 	}
 	_, err = s.db.MCPCredential.Delete().Where(mcpcredential.McpConnectorIDEQ(c.ID), mcpcredential.UserIDEQ(p.UserID)).Exec(ctx)
 	if err == nil {

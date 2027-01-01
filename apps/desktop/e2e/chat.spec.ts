@@ -684,3 +684,40 @@ test('a hovered card is lighter than the page around it in dark mode', async ({ 
   };
   await expect.poll(async () => await brightness(box.y + box.height - 4) - await brightness(box.y + box.height + 3)).toBeGreaterThan(15);
 });
+
+test('remembers the explicit agent for new chats until the user selects kAI', async ({ page }) => {
+  await installFixture(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sign in with your browser' }).click();
+  const picker = page.getByRole('combobox', { name: /Agent for this chat/ });
+  await messageBox(page).fill('First chat');
+  await send(page).click();
+  await expect(replies(page)).toHaveText('Fixture reply to First chat');
+  await picker.click();
+  await page.getByRole('option', { name: /Research assistant/ }).click();
+  await page.getByRole('button', { name: /^New chat/ }).click();
+  await expect(page).toHaveURL(/#\/chat$/);
+  await expect(picker).toContainText('Research assistant');
+  await page.reload();
+  await expect(picker).toContainText('Research assistant');
+  await picker.click();
+  await page.getByRole('option', { name: /^kAI/ }).click();
+  await expect(picker).toContainText('kAI');
+  await page.reload();
+  await expect(picker).toContainText('kAI');
+});
+
+test('an explicit agent link persists without overriding a later picker change on reload', async ({ page }) => {
+  await installFixture(page);
+  await page.goto('/#/chat?agent=reviewer');
+  await page.getByRole('button', { name: 'Sign in with your browser' }).click();
+  const picker = page.getByRole('combobox', { name: /Agent for this chat/ });
+  await expect(picker).toContainText('Research assistant');
+  await expect(page).toHaveURL(/#\/chat$/);
+  await page.reload();
+  await expect(picker).toContainText('Research assistant');
+  await picker.click();
+  await page.getByRole('option', { name: /^kAI/ }).click();
+  await page.reload();
+  await expect(messageBox(page)).toBeVisible();
+});

@@ -27,6 +27,10 @@ func New(db *ent.Client, api *httpapi.API, cfg Config) *Service {
 func (s *Service) RegisterRoutes(router *gin.Engine) {
 	register := httpapi.Register
 	secure := s.api.Secure
+	register(router, "GET", "/mcp-connectors/marketplace/catalog", secure(s.catalog))
+	register(router, "GET", "/mcp-connectors/marketplace/preview/:toolkit", secure(s.previewToolkit))
+	register(router, "POST", "/mcp-connectors/marketplace/install/:toolkit", secure(s.install))
+	register(router, "POST", "/mcp-connectors/:connector_id/composio", secure(s.marketAccount))
 	register(router, "GET", "/mcp-connectors", secure(s.listConnectors))
 	register(router, "POST", "/mcp-connectors", secure(s.createConnector))
 	register(router, "POST", "/mcp-connectors/probe", secure(s.probeConnector))
@@ -59,6 +63,7 @@ func (s *Service) RegisterRoutes(router *gin.Engine) {
 		}
 		register(router, "GET", "/internal/mcp-gateway/agents/:agent_id/toolset", gatewayOnly(s.toolset))
 		register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/credential", gatewayOnly(s.issueGatewayCredential))
+		register(router, "POST", "/internal/mcp-gateway/agents/:agent_id/connectors/:connector_id/composio", gatewayOnly(s.executeMarket))
 	}
 }
 

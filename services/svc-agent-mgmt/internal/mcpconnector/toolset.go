@@ -94,6 +94,9 @@ func (s *Service) listAgentConnectors(w http.ResponseWriter, r *http.Request, p 
 	}
 	out := make([]map[string]any, 0, len(links))
 	for _, l := range links {
+		if l.Connector.market() && l.Connector.OwnerID != p.UserID {
+			continue
+		}
 		cred, err := credentialFor(ctx, s.db, l.Connector.ID, p.UserID)
 		if err != nil {
 			return err
@@ -122,6 +125,9 @@ func (s *Service) attachConnector(w http.ResponseWriter, r *http.Request, p auth
 		c, err = s.requireConnector(ctx, tx, r.PathValue("connector_id"), p, false)
 		if err != nil {
 			return err
+		}
+		if c.market() && (a.ID == defaultAgentID || input.Tools == nil || (len(input.Tools) > 0 && len(marketTools(connectorLink{Connector: c, Tools: input.Tools}, p.UserID)) == 0)) {
+			return httpapi.Invalid("Select individual marketplace tools")
 		}
 		created, err = putConnectorLink(ctx, tx, a.ID, c.ID, input.Tools)
 		return err
@@ -155,14 +161,15 @@ func (s *Service) detachConnector(w http.ResponseWriter, r *http.Request, p auth
 }
 
 type connection struct {
-	ID         string   `json:"connector_id"`
-	Slug       string   `json:"slug"`
-	Name       string   `json:"name"`
-	URL        string   `json:"url"`
-	Transport  string   `json:"transport"`
-	Auth       string   `json:"auth"`
-	BuiltinKey string   `json:"builtin_key,omitempty"`
-	Tools      []string `json:"enabled_tools"`
+	Schemas    []toolInfo `json:"schemas,omitempty"`
+	ID         string     `json:"connector_id"`
+	Slug       string     `json:"slug"`
+	Name       string     `json:"name"`
+	URL        string     `json:"url"`
+	Transport  string     `json:"transport"`
+	Auth       string     `json:"auth"`
+	BuiltinKey string     `json:"builtin_key,omitempty"`
+	Tools      []string   `json:"enabled_tools"`
 }
 type connectorPrompt struct {
 	ID        string `json:"connector_id"`
@@ -246,7 +253,26 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		c := l.Connector
 		kind, address := common.Value(c.AuthType), common.Value(c.URL)
 		prompt := connectorPrompt{ID: c.ID, Name: common.Value(c.Name), Slug: c.Slug, Auth: kind, ToolCount: len(c.Tools)}
-		if c.Builtin {
+		var schemas []toolInfo
+		if c.market() {
+			schemas = marketTools(l, p.UserID)
+			if len(schemas) == 0 || s.cfg.Connectors.Market == nil {
+				continue
+			}
+			if kind != "none" {
+				cred, err := credentialFor(ctx, s.db, c.ID, p.UserID)
+				if err != nil {
+					return err
+				}
+				if !cred.Active {
+					prompt.Reason = "Connect this app in the marketplace first."
+					result.Missing = append(result.Missing, prompt)
+					continue
+				}
+				revisions = append(revisions, revision{c.UpdatedAt, cred.Updated})
+			}
+			kind, address = "builtin", ""
+		} else if c.Builtin {
 			if common.Value(c.BuiltinKey) == "" {
 				continue
 			}
@@ -280,7 +306,7 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		}
 		result.Connections = append(result.Connections, connection{
 			ID: c.ID, Slug: c.Slug, Name: common.Value(c.Name), URL: address, Transport: common.Value(c.Transport),
-			Auth: kind, BuiltinKey: common.Value(c.BuiltinKey), Tools: tools,
+			Auth: kind, BuiltinKey: common.Value(c.BuiltinKey), Tools: tools, Schemas: schemas,
 		})
 	}
 	if len(links) > 0 {
