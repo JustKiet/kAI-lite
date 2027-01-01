@@ -1,6 +1,6 @@
 # kAI-owned OAuth for MCP tools
 
-**Status** — Per-user Google Sheets access is implemented behind opt-in configuration. Live Google authorization and packaged macOS and Windows acceptance are pending. The broader credential lifecycle below remains the target design.
+**Status** — Superseded for provider accounts. kAI shipped a direct Google Sheets connector from this design and later removed it. Google Sheets and other apps now connect through the [Composio marketplace](composio-marketplace.md), where Composio holds the provider credentials and kAI controls which tools each agent may use. The Desktop sign-in and keyring sections still describe current behavior. Read the rest as a record of the alternative, where kAI holds provider credentials itself.
 
 ## Decision
 
@@ -15,16 +15,6 @@ The principal trade-off is maintaining a small amount of Google-specific code. I
 | Composio connected account with our OAuth client | Composio handles the OAuth client secret and delegated credentials | Other integrations where we accept that custody |
 
 [Composio custom auth parameters](https://docs.composio.dev/docs/auth-configuration/custom-auth-params) document per-call credentials for direct tool execution. Do not assume the hosted MCP session accepts this mechanism. It would require a separate server-side adapter. [Custom OAuth apps](https://docs.composio.dev/docs/authentication/custom-app-vs-managed-app) give us control of app registration. [Composio platform limits](https://docs.composio.dev/reference/rate-limits) still apply when Composio executes tools. Google project and user quotas still apply to direct calls.
-
-## Connecting Google Sheets
-
-For one workstation follow [Connect a Google Sheet locally](sheets-local.md). The exact loopback callback works without an HTTPS ingress.
-
-Follow the [Sheets setup and production release checks](sheets-rollout.md) for DNS, private delivery, acceptance, and rollback.
-
-Operators configure one Google web client and a Fernet key ring. Each signed-in user confirms their own Google account. The Agent Management service resolves the acting user’s personal connector on every discovery and invocation, even when a shared agent references another member’s attachment. The selected document, optional tab and range come from the tool request. An attached agent can read from any spreadsheet accessible to the connected user. Disconnect disables new reads for that user and starts revocation.
-
-Run `go test ./...` and `go vet ./...` from the repository root. Set `SHEETS_TEST_DATABASE_URL` to a disposable PostgreSQL URL to enable the [fake Google integration test](../services/svc-agent-mgmt/internal/mcpconnector/sheets_test.go). It creates and removes an isolated schema. Run the gateway and worker pytest suites in their respective service environments. Run `npm test`, `npx tsc --noEmit` and the Rust tests from Desktop. On each OS, use a disposable login profile for `cargo test -- --ignored vault::tests` in `src-tauri`.
 
 ## Authentication and authorization
 

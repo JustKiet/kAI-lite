@@ -80,9 +80,6 @@ class Connection(BaseModel):
     def allows(self, name: str) -> bool:
         if self.marketplace:
             return name in (self.enabled_tools or []) and any(t.name == name for t in self.schemas)
-        if self.builtin_key == "sheets":
-            return (self.auth == "builtin" and self.slug == "sheets" and name == "read_range"
-                    and self.enabled_tools == ["read_range"])
         return self.enabled_tools is None or name in self.enabled_tools or f"{self.slug}_{name}" in self.enabled_tools
 
 
@@ -181,10 +178,10 @@ class MarketplaceTool(Tool):
         body = json.dumps({"name": self._action, "arguments": arguments}, allow_nan=False).encode()
         identity = self._management.identity.mint(GATEWAY, caller.user)
         stamp, nonce = str(int(time.time())), secrets.token_hex(16)
-        prefix = "\n".join(("kai.sheets.v1", "POST", path, identity, stamp, nonce, "")).encode()
+        prefix = "\n".join(("kai.gateway.v1", "POST", path, identity, stamp, nonce, "")).encode()
         signature = hmac.digest(self._management.identity.key, prefix + body, "sha256").hex()
-        headers = {HEADER: identity, "X-Sheets-Time": stamp, "X-Sheets-Nonce": nonce,
-                   "X-Sheets-Signature": signature, "Content-Type": "application/json"}
+        headers = {HEADER: identity, "X-Gateway-Time": stamp, "X-Gateway-Nonce": nonce,
+                   "X-Gateway-Signature": signature, "Content-Type": "application/json"}
         try:
             async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
                 response = await client.post(self._management.base_url + path, headers=headers, content=body)

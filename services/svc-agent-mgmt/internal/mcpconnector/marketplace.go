@@ -352,7 +352,7 @@ func (s *Service) executeMarket(w http.ResponseWriter, r *http.Request, p auth.P
 	ctx := r.Context()
 	m := s.cfg.Connectors.Market
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
-	if err != nil || m == nil || !s.cfg.Connectors.Gateway.verifyRead(r, body) {
+	if err != nil || m == nil || !s.cfg.Connectors.Gateway.verifyRequest(r, body) {
 		return httpapi.Forbidden()
 	}
 	var input struct {
@@ -393,8 +393,8 @@ func (s *Service) executeMarket(w http.ResponseWriter, r *http.Request, p auth.P
 			} else if !t.Public {
 				return httpapi.Forbidden()
 			}
-			// Share the gateway nonce ledger with Sheets. The signature binds the full path and body.
-			_, err = m.db.ExecContext(ctx, `WITH expired AS (DELETE FROM sheets_requests WHERE expires_at<=now()) INSERT INTO sheets_requests VALUES($1,now()+interval '1 minute')`, r.Header.Get("X-Sheets-Nonce"))
+			// Each nonce is accepted once. The signature binds the full path and body.
+			_, err = m.db.ExecContext(ctx, `WITH expired AS (DELETE FROM gateway_requests WHERE expires_at<=now()) INSERT INTO gateway_requests VALUES($1,now()+interval '1 minute')`, r.Header.Get("X-Gateway-Nonce"))
 			if err != nil {
 				return httpapi.Forbidden()
 			}

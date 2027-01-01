@@ -16,7 +16,6 @@ import type { Page } from '@playwright/test';
  * `behave()` makes the service misbehave on purpose and `release()` lets held answers go.
  */
 export interface WorkspaceFixtureOptions {
-  sheets?: boolean;
   marketInstalled?: boolean;
   marketPublic?: boolean;
   marketManyTools?: boolean;
@@ -149,10 +148,6 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
           : []),
         tool('GET_ISSUE', 'Read issue'), tool('DELETE_ISSUE', 'Delete issue'),
       ],
-    }));
-    let sheetsConnected = Boolean(config.sheets);
-    if (config.sheets) connectors.push(connector('sheets', 'Google Sheets', 'sheets', {
-      is_builtin: true, builtin_key: 'sheets', url: '', tools: [tool('read_range', 'Read cells')],
     }));
 
     // ---- skills ----
@@ -431,10 +426,6 @@ export async function workspaceFixture(page: Page, options: WorkspaceFixtureOpti
         app.has_credential = body?.action !== 'disconnect';
         app.auth_status = body?.action === 'check' ? 'connected' : 'needs_auth';
         return json(body?.action === 'start' ? { url: 'https://connect.composio.dev/link/test' } : {});
-      }
-      if (path === '/mcp-connectors/sheets/sheets' && config.sheets) {
-        if (body?.action === 'disconnect') sheetsConnected = false;
-        return json(sheetsConnected ? { phase: 'active', label: 'l***@example.com' } : { phase: 'disconnected' });
       }
       if (path === '/mcp-connectors') {
         if (read) {

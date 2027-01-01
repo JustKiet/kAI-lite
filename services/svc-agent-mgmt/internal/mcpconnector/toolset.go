@@ -126,18 +126,6 @@ func (s *Service) attachConnector(w http.ResponseWriter, r *http.Request, p auth
 		if err != nil {
 			return err
 		}
-		if c.Builtin && common.Value(c.BuiltinKey) == "sheets" {
-			g := s.cfg.Connectors.Sheets
-			if !g.allowed(p.UserID) || a.ID == defaultAgentID {
-				return httpapi.Forbidden()
-			}
-			if input.Tools == nil {
-				input.Tools = []string{sheetTool}
-			}
-			if len(input.Tools) != 1 || input.Tools[0] != sheetTool {
-				return httpapi.Invalid("Select only read_range")
-			}
-		}
 		if c.market() && (a.ID == defaultAgentID || input.Tools == nil || (len(input.Tools) > 0 && len(marketTools(connectorLink{Connector: c, Tools: input.Tools}, p.UserID)) == 0)) {
 			return httpapi.Invalid("Select individual marketplace tools")
 		}
@@ -287,18 +275,6 @@ func (s *Service) toolset(w http.ResponseWriter, r *http.Request, p auth.Princip
 		} else if c.Builtin {
 			if common.Value(c.BuiltinKey) == "" {
 				continue
-			}
-			if common.Value(c.BuiltinKey) == "sheets" {
-				personal, allowed := s.sheetConnector(ctx, p, r.PathValue("agent_id"), c.ID, links)
-				if !allowed {
-					continue
-				}
-				status, err := s.cfg.Connectors.Sheets.forUser(p.UserID).account(ctx, personal, "status", "", "")
-				if err != nil || status.Phase != "active" {
-					prompt.Reason = "Connect Google Sheets first."
-					result.Missing = append(result.Missing, prompt)
-					continue
-				}
 			}
 			kind, address = "builtin", ""
 			revisions = append(revisions, revision{Connector: c.UpdatedAt})

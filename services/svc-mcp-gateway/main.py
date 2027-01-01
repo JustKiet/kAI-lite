@@ -9,7 +9,6 @@ from identity import Identity
 from knowledge import KnowledgePort, knowledge_tools
 from knowledge_client import KnowledgeClient
 from outbound import OutboundPolicy
-from sheets import sheets_connector
 
 
 def application(knowledge: KnowledgePort | None = None):
@@ -21,8 +20,6 @@ def application(knowledge: KnowledgePort | None = None):
     management = AgentManagement(os.getenv("AGENT_SERVICE_URL", "http://svc-agent-mgmt:8002"), gateway)
     policy = OutboundPolicy(os.getenv("MCP_INTERNAL_HOST_ALLOWLIST", ""))
     hosted = {}
-    if os.getenv("SHEETS_ENABLED") == "true":
-        hosted["sheets"] = sheets_connector(management)
     if calendar_url := os.getenv("CALENDAR_SERVICE_URL"):
         hosted["calendar"] = HostedConnector("Calendar", "Calendar events, attendees and recurrence.",
                                               calendar_tools(CalendarClient(calendar_url, gateway), acting_user))

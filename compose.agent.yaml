@@ -60,8 +60,6 @@ services:
       MCP_GATEWAY_URL: http://svc-mcp-gateway:8006
       MCP_GATEWAY_SIGNING_KEY: ${MCP_GATEWAY_SIGNING_KEY:?Set MCP_GATEWAY_SIGNING_KEY}
       COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
-      SHEETS_OAUTH: ${SHEETS_OAUTH:-}
-      SHEETS_KEYS: ${SHEETS_KEYS:-}
     ports:
       - "127.0.0.1:${AGENT_PORT:-8002}:8002"
     volumes:

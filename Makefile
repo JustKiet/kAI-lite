@@ -101,19 +101,6 @@ homelab-build: homelab-provider build/kai-launch
 homelab-up: homelab-provider build/kai-launch
 	$(HOMELAB) up -d --no-build --wait --wait-timeout 240
 
-# Refresh existing images only after both freshly mounted runtime files pass validation.
-.PHONY: homelab-sheets-refresh
-homelab-sheets-refresh: homelab-provider build/kai-launch
-	$(HOMELAB) run --rm --no-deps -T \
-	  -e KAI_REQUIRED="DATABASE_URL INTERNAL_SIGNING_KEY S3_ACCESS_KEY S3_SECRET_KEY MCP_ENCRYPTION_KEY MCP_GATEWAY_SIGNING_KEY SHEETS_OAUTH SHEETS_KEYS" \
-	  svc-agent-mgmt /kai-launch --probe http://svc-agent-mgmt:8002/health
-	$(HOMELAB) run --rm --no-deps -T \
-	  -e KAI_REQUIRED="INTERNAL_SIGNING_KEY MCP_GATEWAY_SIGNING_KEY SHEETS_ENABLED" \
-	  svc-mcp-gateway /kai-launch --probe http://svc-agent-mgmt:8002/health
-	$(HOMELAB) up -d --no-build --no-deps --force-recreate --wait --wait-timeout 240 svc-agent-mgmt svc-mcp-gateway
-	@status=$$(curl --noproxy '*' --max-time 5 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8002/mcp-connectors/oauth/sheets/callback) && \
-	  echo "Sheets callback returned HTTP $$status (expected 400 without OAuth parameters)" && test "$$status" = 400
-
 homelab-check: homelab-provider
 	python3 infra/homelab/check.py --running
 

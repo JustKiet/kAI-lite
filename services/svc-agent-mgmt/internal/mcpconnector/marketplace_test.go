@@ -3,6 +3,7 @@ package mcpconnector
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -26,10 +27,27 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+type fakeComposio func(*http.Request) (*http.Response, error)
+
+func (f fakeComposio) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type workspaceResolver struct{ gatewayTestResolver }
+
+func (workspaceResolver) ByUserID(_ context.Context, user string) (auth.PrincipalRecord, error) {
+	org := "workspace"
+	return auth.PrincipalRecord{UserID: user, OrganizationID: &org}, nil
+}
+
+func testNonce() string {
+	var b [16]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
 func TestMarketplaceAccountAndExecution(t *testing.T) {
-	dsn := os.Getenv("SHEETS_TEST_DATABASE_URL")
+	dsn := os.Getenv("AGENT_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("Set SHEETS_TEST_DATABASE_URL for a disposable PostgreSQL instance")
+		t.Skip("Set AGENT_TEST_DATABASE_URL for a disposable PostgreSQL instance")
 	}
 	ctx := context.Background()
 	admin, err := sql.Open("postgres", dsn)
@@ -37,7 +55,7 @@ func TestMarketplaceAccountAndExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer admin.Close()
-	schema := "pilot_" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	schema := "market_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	if _, err = admin.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +79,28 @@ func TestMarketplaceAccountAndExecution(t *testing.T) {
 		}
 	}
 	exec(`INSERT INTO agent_configs(id,user_id,name,model_name,created_at,updated_at,visibility,organization_id) VALUES('pilot','alice','Test','test',now(),now(),'PERSONAL',NULL)`)
+	// Starting again drops the retired Sheets connector and its attachments, and keeps the others.
+	exec(`INSERT INTO mcp_connectors(id,owner_user_id,name,slug,url,transport,auth_type,is_builtin,builtin_key,created_at,updated_at)
+ VALUES('old','alice','Google Sheets','sheets','https://example.org','streamable_http','none',true,'sheets',now(),now()),
+ ('own','alice','My sheets','my-sheets','https://example.org','streamable_http','none',false,NULL,now(),now());
+ INSERT INTO agent_mcp_connectors VALUES('pilot','old','["read_range"]',now()),('pilot','own',NULL,now());
+ CREATE TABLE sheets_links(connector_id varchar(36) REFERENCES mcp_connectors(id) ON DELETE CASCADE);
+ INSERT INTO sheets_links VALUES('old')`)
+	again, err := database.Open(ctx, u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	if id, err := db.MCPConnector.Query().OnlyID(ctx); err != nil || id != "own" {
+		t.Fatalf("connectors after restart: %q, %v", id, err)
+	}
+	if id, err := db.AgentMCPConnector.Query().Select("mcp_connector_id").String(ctx); err != nil || id != "own" {
+		t.Fatalf("attachments after restart: %q, %v", id, err)
+	}
+	exec(`DELETE FROM mcp_connectors`)
 	m := NewMarketplace(pool, "test")
 	calls := 0
-	m.client.Transport = fakeGoogle(func(r *http.Request) (*http.Response, error) {
+	m.client.Transport = fakeComposio(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host != "backend.composio.dev" || r.Header.Get("x-api-key") != "test" {
 			t.Fatal("invalid request")
 		}
@@ -100,10 +137,10 @@ func TestMarketplaceAccountAndExecution(t *testing.T) {
 	gateway, _ := NewGatewayConfig("http://gateway", key, strings.Repeat("p", 32))
 	signer, _ := auth.NewServiceIdentity("svc-mcp-gateway", key)
 	cfg := &ConnectorConfig{Gateway: gateway, Market: m, key: &fernet.Key{}}
-	s := New(db, &httpapi.API{Auth: auth.Authenticator{Resolver: sheetsResolver{}}}, Config{Connectors: cfg})
+	s := New(db, &httpapi.API{Auth: auth.Authenticator{Resolver: workspaceResolver{}}}, Config{Connectors: cfg})
 	router := gin.New()
 	s.RegisterRoutes(router)
-	alice, _ := (sheetsResolver{}).ByUserID(ctx, "alice")
+	alice, _ := (workspaceResolver{}).ByUserID(ctx, "alice")
 	preview := httptest.NewRequest("GET", "/", nil)
 	preview.SetPathValue("toolkit", "example")
 	result := httptest.NewRecorder()
@@ -152,18 +189,18 @@ func TestMarketplaceAccountAndExecution(t *testing.T) {
 		token := signer.Mint(user)
 		stamp := strconv.FormatInt(time.Now().Unix(), 10)
 		r.Header.Set(auth.IdentityHeader, token)
-		r.Header.Set("X-Sheets-Time", stamp)
-		r.Header.Set("X-Sheets-Nonce", nonce)
+		r.Header.Set("X-Gateway-Time", stamp)
+		r.Header.Set("X-Gateway-Nonce", nonce)
 		mac := hmac.New(sha256.New, []byte(key))
-		io.WriteString(mac, strings.Join([]string{"kai.sheets.v1", "POST", path, token, stamp, nonce, payload}, "\n"))
-		r.Header.Set("X-Sheets-Signature", hex.EncodeToString(mac.Sum(nil)))
+		io.WriteString(mac, strings.Join([]string{"kai.gateway.v1", "POST", path, token, stamp, nonce, payload}, "\n"))
+		r.Header.Set("X-Gateway-Signature", hex.EncodeToString(mac.Sum(nil)))
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		if w.Code != want || strings.Contains(w.Body.String(), "hidden") {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	next := func() string { return randomHandle()[:32] }
+	next := func() string { return testNonce() }
 	call("alice", "READ", next(), 403)
 	action("check")
 	call("bob", "READ", next(), 403)
@@ -190,5 +227,42 @@ func TestMarketplaceGrant(t *testing.T) {
 		if len(marketTools(l, "a")) != 0 {
 			t.Fatal(tools)
 		}
+	}
+}
+
+func TestGatewayRequestIntegrity(t *testing.T) {
+	gateway, err := NewGatewayConfig("http://gateway", strings.Repeat("g", 32), strings.Repeat("p", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", "/internal/mcp-gateway/agents/a/connectors/c/composio", nil)
+	token := gateway.identity.Mint("alice")
+	body := []byte(`{"name":"READ","arguments":{}}`)
+	nonce := testNonce()
+	sign := func(ts time.Time) {
+		stamp := strconv.FormatInt(ts.Unix(), 10)
+		r.Header.Set(auth.IdentityHeader, token)
+		r.Header.Set("X-Gateway-Time", stamp)
+		r.Header.Set("X-Gateway-Nonce", nonce)
+		mac := hmac.New(sha256.New, gateway.signingKey)
+		io.WriteString(mac, strings.Join([]string{"kai.gateway.v1", "POST", r.URL.Path, token, stamp, nonce, string(body)}, "\n"))
+		r.Header.Set("X-Gateway-Signature", hex.EncodeToString(mac.Sum(nil)))
+	}
+	sign(time.Now().Add(-time.Minute))
+	if gateway.verifyRequest(r, body) {
+		t.Fatal("accepted stale signature")
+	}
+	sign(time.Now())
+	if !gateway.verifyRequest(r, body) || gateway.verifyRequest(r, []byte("{}")) {
+		t.Fatal("body integrity")
+	}
+	r.Header.Set(auth.IdentityHeader, gateway.identity.Mint("bob"))
+	if gateway.verifyRequest(r, body) {
+		t.Fatal("user substitution")
+	}
+	r.Header.Set(auth.IdentityHeader, token)
+	r.URL.Path = "/internal/mcp-gateway/agents/b/connectors/c/composio"
+	if gateway.verifyRequest(r, body) {
+		t.Fatal("agent substitution")
 	}
 }

@@ -100,10 +100,6 @@ export function workspaceApi(request: Request) {
     agentSkills: (id: string) => agent(`${resource('agents', id)}/skills`).then(json<Skill[]>),
     setAgentSkill: (id: string, skill: string, enabled: boolean) =>
       agent(`${resource('agents', id)}/skills/${segment(skill)}`, { method: enabled ? 'POST' : 'DELETE' }).then(discard),
-    sheets: (id: string, action: 'start' | 'status' | 'confirm' | 'confirm_composio' | 'disconnect', handle?: string, confirmation?: string) =>
-      agent(`${resource('mcp-connectors', id)}/sheets`, body('POST', { action, handle, confirmation }))
-        .then(json<{ phase: 'disconnected' | 'pending' | 'confirm' | 'active' | 'expired' | 'revoking';
-          label?: string; confirmation?: string; composio_confirmation?: string; via_composio?: boolean; authorize_url?: string; handle?: string }>),
     marketplace: (search: string, cursor: string) =>
       agent(`/mcp-connectors/marketplace/catalog?${new URLSearchParams({ search, cursor })}`)
         .then(json<{ items: { slug: string; name: string; meta: { description?: string; tools_count?: number } }[]; next_cursor?: string }>),

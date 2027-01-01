@@ -296,49 +296,6 @@ async def test_knowledge_adapter_signs_the_acting_user_on_each_request():
     }
 
 
-async def test_sheets_requires_explicit_attachment_and_binds_request():
-    import hmac
-
-    from sheets import sheets_connector
-
-    platform, gateway = Identity("p" * 32), Identity("g" * 32)
-    link = dict(connector_id="personal", slug="sheets", url="", transport="streamable_http",
-                auth="builtin", builtin_key="sheets", enabled_tools=["read_range"])
-    calls = []
-
-    async def toolset(request):
-        return JSONResponse({"connections": [link, dict(link, connector_id="other", slug="calendar", builtin_key="calendar")]})
-
-    async def read(request):
-        headers = request.headers
-        assert gateway.verify(headers[HEADER], "svc-mcp-gateway") == "alice"
-        prefix = "\n".join(("kai.sheets.v1", "POST", request.url.path, headers[HEADER],
-                            headers["X-Sheets-Time"], headers["X-Sheets-Nonce"], "")).encode()
-        assert headers["X-Sheets-Signature"] == hmac.digest(gateway.key, prefix + await request.body(), "sha256").hex()
-        calls.append(await request.json())
-        return JSONResponse({"values": [["synthetic"]]})
-
-    root = "/internal/mcp-gateway/agents/test"
-    app = Starlette(routes=[Route(root + "/toolset", toolset),
-                            Route(root + "/connectors/personal/sheets/read-range", read, methods=["POST"])])
-    async with serve(app) as base:
-        management = AgentManagement(base, gateway)
-        server = create_app(management, platform, gateway, OutboundPolicy(""), {"sheets": sheets_connector(management)})
-        async with serve(server) as url:
-            headers = {HEADER: platform.mint("wkr-agent", "alice"), AGENT_HEADER: "test"}
-            async with Client(StreamableHttpTransport(url + "/mcp", headers=headers)) as client:
-                args = {"sheet": "https://docs.google.com/spreadsheets/d/example/edit", "tab": "Notes", "range": "K51:M54"}
-                name = "sheets_read_range"
-                assert [tool.name for tool in await client.list_tools()] == [name]
-                assert (await client.call_tool(name, args)).data == {"values": [["synthetic"]]}
-                assert (await client.call_tool_mcp(name, dict(args, owner="bob"))).isError
-                assert (await client.call_tool_mcp(name, dict(args, range="Tab!A1:J50"))).isError
-                link["enabled_tools"] = None
-                assert not await client.list_tools()
-                assert (await client.call_tool_mcp(name, args)).isError
-                assert calls == [args]
-
-
 def test_gateway_image_includes_runtime_modules():
     # Dockerfile copies *.py from a deny-by-default build context.
     root = Path(__file__).resolve().parents[1]
@@ -364,9 +321,9 @@ async def test_marketplace_filters_and_signs_selected_tools():
     async def read(request):
         headers = request.headers
         assert gateway.verify(headers[HEADER], "svc-mcp-gateway") == "alice"
-        prefix = "\n".join(("kai.sheets.v1", "POST", request.url.path, headers[HEADER],
-                            headers["X-Sheets-Time"], headers["X-Sheets-Nonce"], "")).encode()
-        assert headers["X-Sheets-Signature"] == hmac.digest(gateway.key, prefix + await request.body(), "sha256").hex()
+        prefix = "\n".join(("kai.gateway.v1", "POST", request.url.path, headers[HEADER],
+                            headers["X-Gateway-Time"], headers["X-Gateway-Nonce"], "")).encode()
+        assert headers["X-Gateway-Signature"] == hmac.digest(gateway.key, prefix + await request.body(), "sha256").hex()
         calls.append(await request.json())
         return JSONResponse({"data": {"ok": True}})
 

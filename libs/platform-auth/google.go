@@ -12,7 +12,6 @@ const GoogleIssuer = "https://accounts.google.com"
 
 type GoogleIdentity struct {
 	jwt.RegisteredClaims
-	Nonce           string `json:"nonce"`
 	Email           string `json:"email"`
 	Verified        bool   `json:"email_verified"`
 	Name            string `json:"name"`

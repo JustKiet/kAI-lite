@@ -21,6 +21,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { openExternal } from '../chat/Sources';
 import type { Client } from '../platform/client';
+import { displayToolName, matchesToolName } from '../platform/toolName';
 import { PageHeader, ListDetail } from '../shell/Page';
 import { useShell } from '../shell/store';
 import { toast } from '../shell/toast';
@@ -65,7 +66,7 @@ export function Connectors({ client, identity }: Props) {
       ? <AppLogo slug={connector.builtin_key!.slice('composio:'.length)} name={connector.name.split(' · ')[0]} size={24} />
       : undefined,
     detail: connector.is_builtin ? undefined : connector.slug,
-    trailing: isMarket(connector) ? <ConnectionLabel connector={connector} quiet /> : connector.builtin_key === 'sheets' ? <Text type="supporting">OAuth</Text> : connector.is_builtin ? <Text type="supporting">{t('ws.cx.public')}</Text> : <ConnectionLabel connector={connector} quiet />,
+    trailing: isMarket(connector) ? <ConnectionLabel connector={connector} quiet /> : connector.is_builtin ? <Text type="supporting">{t('ws.cx.public')}</Text> : <ConnectionLabel connector={connector} quiet />,
   });
   const servers = rows.filter((connector) => !connector.is_builtin);
   const builtin = rows.filter((connector) => connector.is_builtin && !isMarket(connector));
@@ -176,7 +177,6 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
   });
 
   const market = item.is_builtin && item.builtin_key?.startsWith('composio:');
-  const sheets = item.is_builtin && item.builtin_key === 'sheets';
   const manage = item.can_manage;
   const connectable = item.auth_type !== 'none' && !item.is_builtin;
   const tools = item.tools ?? [];
@@ -191,7 +191,7 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
   const used = usage.agents?.map((agent) => agent.name).join(', ');
 
   const columns = useMemo<TableColumn<ToolRow>[]>(() => [
-    { key: 'name', header: t('name'), width: proportional(2, { minWidth: 160 }), renderCell: (tool) => <Code>{tool.name}</Code> },
+    { key: 'name', header: t('name'), width: proportional(2, { minWidth: 160 }), renderCell: (tool) => <Code>{displayToolName(tool.name)}</Code> },
     {
       key: 'description', header: t('description'), width: proportional(3, { minWidth: 200 }),
       renderCell: (tool) => <Text color="secondary">{tool.description}</Text>,
@@ -212,7 +212,7 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
   const facts = [
     ...(item.is_builtin ? [] : [{ label: t('connectorUrl'), value: item.url, mono: true }]),
     { label: t('ws.cx.id'), value: item.slug, mono: true },
-    { label: t('connectorAuth'), value: market && item.auth_type !== 'none' ? t('ws.market.hosted') : t(sheets || item.auth_type === 'oauth2' ? 'ws.cx.authOauthLong' : item.auth_type === 'header' ? 'ws.cx.authHeaderLong' : 'ws.cx.authNoneLong') },
+    { label: t('connectorAuth'), value: market && item.auth_type !== 'none' ? t('ws.market.hosted') : t(item.auth_type === 'oauth2' ? 'ws.cx.authOauthLong' : item.auth_type === 'header' ? 'ws.cx.authHeaderLong' : 'ws.cx.authNoneLong') },
     ...(credential ? [{ label: t('ws.cx.credential'), value: credential }] : []),
     ...(checked ? [{ label: t('ws.cx.lastChecked'), value: when.at(item.last_checked_at) }] : []),
     ...(added ? [{ label: t(owner ? 'ws.cx.addedBy' : 'ws.cx.addedOn'), value: owner ? `${owner} · ${added}` : added }] : []),
@@ -229,11 +229,11 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
         <PageHeader title={item.name}
           extra={(
             <HStack gap={3} vAlign="center">
-              {!sheets && !market && <ConnectionLabel connector={item} quiet />}
+              {!market && <ConnectionLabel connector={item} quiet />}
               <ScopeLabel scopes={scopes} scope={item} />
             </HStack>
           )}>
-          {!sheets && !market && <Button label={t('ws.cx.test')} variant="secondary" size="sm" isLoading={test.isPending} onClick={() => test.mutate()} />}
+          {!market && <Button label={t('ws.cx.test')} variant="secondary" size="sm" isLoading={test.isPending} onClick={() => test.mutate()} />}
           {connectable && (
             <Button label={t(item.has_credential ? 'ws.cx.reconnect' : 'ws.cx.connect')}
               variant={item.has_credential && !rejected ? 'secondary' : 'primary'} size="sm"
@@ -255,7 +255,6 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
         <LayoutContent padding={6}>
           <VStack gap={6} maxWidth={760}>
             {market && item.auth_type !== 'none' && <MarketAccount key={item.id} client={client} item={item} refresh={refresh} />}
-            {sheets && <SheetsAccount key={item.id} client={client} id={item.id} refresh={refresh} />}
             {item.description && <Text>{item.description}</Text>}
             {rejected && (
               <Banner status={item.auth_status === 'expired' ? 'warning' : 'error'}
@@ -300,77 +299,6 @@ function ConnectorDetail({ client, identity, item, flow, onEdit }: {
         </LayoutContent>
       )}
     />
-  );
-}
-
-
-// The one-time handle belongs to this view. Never put it in URLs or query caches.
-function SheetsAccount({ client, id, refresh }: { client: Client; id: string; refresh: () => void }) {
-  const t = useText();
-  const [handle, setHandle] = useState<string>();
-  const [removing, setRemoving] = useState(false);
-  const [status, setStatus] = useState<Awaited<ReturnType<Client['sheets']>>>();
-  const account = useMutation({
-    retry: false,
-    mutationFn: async (action: 'start' | 'status' | 'confirm' | 'confirm_composio' | 'disconnect') => {
-      const proof = action === 'confirm_composio' ? status?.composio_confirmation : status?.confirmation;
-      const result = await client.sheets(id, action, handle, proof);
-      if (action === 'start') {
-        if (!result.handle || !result.authorize_url || new URL(result.authorize_url).origin !== 'https://accounts.google.com') {
-          throw new Error('Invalid authorization response');
-        }
-        setHandle(result.handle);
-        setStatus({ phase: 'pending' });
-        await openExternal(result.authorize_url);
-      } else {
-        setStatus(result);
-        if (result.phase === 'active' || result.phase === 'disconnected') setHandle(undefined);
-        if (action !== 'status') refresh();
-      }
-      setRemoving(false);
-    },
-  });
-  const { mutate } = account;
-  useEffect(() => { mutate('status'); }, [mutate]);
-  const phase = status?.phase;
-  const tone = phase === 'active' ? 'success'
-    : phase === 'disconnected' || phase === 'expired' || phase === 'revoking' ? 'error' : 'warning';
-  const ready = phase === 'confirm' && Boolean(status?.confirmation && handle);
-  return (
-    <VStack gap={3} hAlign="start">
-      <Text>{t('ws.sheets.scope')}</Text>
-      {status?.label && <Text>{t('ws.sheets.account', { account: status.label })}</Text>}
-      {phase && (
-        <HStack role="status" gap={2} vAlign="center">
-          <HStack aria-hidden="true" vAlign="center" style={{ filter: `drop-shadow(0 0 var(--spacing-1) var(--color-${tone}))` }}>
-            <StatusDot variant={tone} label="" />
-          </HStack>
-          <Text weight="bold">{t('ws.sheets.' + phase)}</Text>
-        </HStack>
-      )}
-      {status?.via_composio && <Text>{t('ws.sheets.viaComposio')}</Text>}
-      {ready && status?.composio_confirmation && !removing && (
-        <Banner status="warning" title={t('ws.sheets.sharing')} />
-      )}
-      {account.isError && <Banner status="error" title={t('ws.sheets.failed')} />}
-      {removing && <Banner status="warning" title={t('ws.sheets.revoke')} />}
-      {!account.isPending && (
-        <HStack gap={2}>
-          {phase === 'disconnected' && <Button label={t('ws.cx.connect')} onClick={() => mutate('start')} />}
-          {ready && !removing && <Button label={t('ws.sheets.approve')} onClick={() => mutate('confirm')} />}
-          {ready && status?.composio_confirmation && !removing && (
-            <Button label={t('ws.sheets.useComposio')} variant="secondary" onClick={() => mutate('confirm_composio')} />
-          )}
-          {(!status || phase === 'pending' || account.isError || phase === 'revoking') &&
-            <Button label={t('ws.sheets.check')} variant="secondary" onClick={() => mutate('status')} />}
-          {phase && phase !== 'disconnected' && (
-            <Button label={t(removing ? 'ws.sheets.remove' : 'ws.sheets.disconnect')} variant="secondary"
-              onClick={() => removing ? mutate('disconnect') : setRemoving(true)} />
-          )}
-          {removing && <Button label={t('cancel')} variant="ghost" onClick={() => setRemoving(false)} />}
-        </HStack>
-      )}
-    </VStack>
   );
 }
 
@@ -502,8 +430,7 @@ function MarketPreview({ client, app, item, onOpenChange }: {
     onSettled: refresh,
   });
   const data = item ?? preview.data;
-  const query = filter.trim().toLowerCase();
-  const tools = data?.tools.filter((tool) => ((tool.title ?? '') + ' ' + tool.name).toLowerCase().includes(query)) ?? [];
+  const tools = data?.tools.filter((tool) => matchesToolName(tool.name, filter)) ?? [];
   const grants = new Map<string, string[]>();
   for (const agent of usage.agents ?? []) {
     for (const name of usage.grants?.get(agent.id) ?? []) {
@@ -533,7 +460,7 @@ function MarketPreview({ client, app, item, onOpenChange }: {
               </>
             )}
             {(data || preview.isPending) && (
-              <ScrollableArea key={query} label={t('connectorTools')} role="region" overscroll="contain"
+              <ScrollableArea key={filter.trim()} label={t('connectorTools')} role="region" overscroll="contain"
                 height="clamp(10rem, 37dvh, 24rem)" paddingInlineEnd={2}>
                 {!data ? <ConnectorLoadingRows variant="tools" /> : (
                   <VStack gap={2} data-arrival="in-place">
@@ -542,10 +469,9 @@ function MarketPreview({ client, app, item, onOpenChange }: {
                       {tools.slice(0, limit).map((tool) => {
                         const names = grants.get(tool.name);
                         return <ListItem key={tool.name} itemKey={tool.name}
-                          label={<Text weight="bold">{tool.title || tool.name}</Text>}
+                          label={<Text weight="bold">{displayToolName(tool.name)}</Text>}
                           description={(
                             <VStack gap={1}>
-                              {tool.title && tool.title !== tool.name && <Text type="code" color="secondary">{tool.name}</Text>}
                               {tool.description && <Text>{tool.description}</Text>}
                               {names ? <Text weight="bold">{t('ws.market.enabled', { agents: names.join(', ') })}</Text>
                                 : !unknown && <Text color="secondary">{t('ws.market.disabled')}</Text>}
@@ -603,11 +529,11 @@ function MarketAccount({ client, item, refresh }: { client: Client; item: Connec
         <HStack aria-hidden="true" style={{ filter: `drop-shadow(0 0 var(--spacing-1) var(--color-${tone}))` }}>
           <StatusDot variant={tone} label="" />
         </HStack>
-        <Text weight="bold">{t(active ? 'ws.sheets.active' : pending ? 'ws.sheets.pending' : 'ws.sheets.disconnected')}</Text>
+        <Text weight="bold">{t(active ? 'ws.market.connected' : pending ? 'ws.market.pending' : 'ws.market.disconnected')}</Text>
       </HStack>
       {action.isError && <Banner status="error" title={t('ws.market.error')} />}
       <HStack gap={2}>
-        <Button label={t(item.has_credential ? 'ws.sheets.check' : 'ws.cx.connect')} isDisabled={action.isPending}
+        <Button label={t(item.has_credential ? 'ws.market.check' : 'ws.cx.connect')} isDisabled={action.isPending}
           onClick={() => action.mutate(item.has_credential ? 'check' : 'start')} />
         {item.has_credential && <Button label={t('disconnectConnector')} variant="secondary" isDisabled={action.isPending}
           onClick={() => action.mutate('disconnect')} />}

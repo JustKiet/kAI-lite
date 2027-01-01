@@ -28,7 +28,6 @@ import (
 
 type ConnectorConfig struct {
 	Market        *Marketplace
-	Sheets        *Sheets
 	Gateway       *GatewayConfig
 	PublicURL     string
 	ReturnOrigins []string
@@ -199,7 +198,7 @@ func (s *Service) requireConnector(ctx context.Context, db *ent.Client, id strin
 	}
 	c := connectorFromRow(row)
 	if c.Builtin {
-		if (common.Value(c.BuiltinKey) == "sheets" && !s.cfg.Connectors.Sheets.allowed(p.UserID)) || c.OwnerID != p.UserID || common.Value(c.BuiltinKey) == "" {
+		if c.OwnerID != p.UserID || common.Value(c.BuiltinKey) == "" {
 			return c, httpapi.Missing("Connector")
 		}
 		if manage {
@@ -252,9 +251,6 @@ func (s *Service) ensureBuiltins(ctx context.Context, p auth.PrincipalRecord, ca
 func (s *Service) listConnectors(w http.ResponseWriter, r *http.Request, p auth.PrincipalRecord) error {
 	ctx := r.Context()
 	catalog, catalogErr := s.cfg.Connectors.Gateway.builtins(ctx, p.UserID)
-	if !s.cfg.Connectors.Sheets.allowed(p.UserID) {
-		delete(catalog, "sheets")
-	}
 	if catalogErr == nil {
 		if err := s.ensureBuiltins(ctx, p, catalog); err != nil {
 			return err
@@ -274,9 +270,6 @@ func (s *Service) listConnectors(w http.ResponseWriter, r *http.Request, p auth.
 	result := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		c := connectorFromRow(row)
-		if c.Builtin && common.Value(c.BuiltinKey) == "sheets" && !s.cfg.Connectors.Sheets.allowed(p.UserID) {
-			continue
-		}
 		if c.Builtin && !c.market() && catalogErr == nil {
 			item, enabled := catalog[common.Value(c.BuiltinKey)]
 			if !enabled {

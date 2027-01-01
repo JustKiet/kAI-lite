@@ -114,7 +114,7 @@ services:
       CALENDAR_SERVICE_URL: http://svc-calendar:8005
       KNOWLEDGE_SERVICE_URL: http://svc-knowledge:8004
       KAI_REQUIRED: INTERNAL_SIGNING_KEY MCP_GATEWAY_SIGNING_KEY
-      KAI_OPTIONAL: EXA_API_KEY SHEETS_ENABLED
+      KAI_OPTIONAL: EXA_API_KEY
   svc-agent-mgmt:
     build:
       context: .
@@ -168,7 +168,7 @@ services:
       OIDC_AUDIENCE: kai-api
       OIDC_JWKS_URL: http://svc-identity:8003/auth/jwks
       KAI_REQUIRED: DATABASE_URL INTERNAL_SIGNING_KEY S3_ACCESS_KEY S3_SECRET_KEY MCP_ENCRYPTION_KEY MCP_GATEWAY_SIGNING_KEY
-      KAI_OPTIONAL: SHEETS_OAUTH SHEETS_KEYS COMPOSIO_API_KEY
+      KAI_OPTIONAL: COMPOSIO_API_KEY
   svc-calendar:
     build:
       context: .

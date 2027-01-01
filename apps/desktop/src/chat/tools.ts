@@ -1,5 +1,6 @@
 import type { IntlShape } from 'react-intl';
 import type { TraceStep } from '../platform/client';
+import { displayToolName } from '../platform/toolName';
 
 type Kind = 'documents' | 'web' | 'calendar' | 'read' | 'write' | 'shell';
 
@@ -13,11 +14,15 @@ function kindOf(name: string): Kind | undefined {
   if (tool === 'execute' || tool.includes('python') || tool.includes('sandbox')) return 'shell';
 }
 
+// Agent Management generates this connector prefix for Composio apps. It means nothing to a reader.
+const COMPOSIO_PREFIX = /^cp-[a-z0-9-]+_/;
+
 /** "retrieve_relevant_documents" reads as a sentence: Searching documents, or Searched documents once it is done. */
 export function toolLabel(intl: IntlShape, step: Pick<TraceStep, 'toolName' | 'status'>, done = step.status === 'resolved') {
-  const kind = kindOf(step.toolName);
+  const composio = COMPOSIO_PREFIX.test(step.toolName);
+  const kind = composio ? undefined : kindOf(step.toolName);
   if (kind) return intl.formatMessage({ id: `chat.tool.${kind}.${done ? 'done' : 'run'}` });
-  const tool = step.toolName.replace(/[_-]+/g, ' ').trim();
+  const tool = displayToolName(step.toolName.replace(COMPOSIO_PREFIX, ''));
   return intl.formatMessage({ id: done ? 'chat.tool.done' : 'chat.tool.run' }, { tool });
 }
 

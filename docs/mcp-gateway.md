@@ -2,7 +2,7 @@
 
 See the [Composio marketplace](composio-marketplace.md) to install apps and choose individual actions for saved agents.
 
-The optional [Google Sheets connector](oauth-proposal.md#connecting-google-sheets) adds a read-only tool to saved agents and selects the acting user’s grant for every invocation. Agent Management handles OAuth and calls Google directly by default. Users can opt into [Composio execution](sheets-local.md#4-read-the-real-cells) when linking their account. Both services leave Sheets off by default.
+Apps such as Google Sheets come from the [Composio marketplace](composio-marketplace.md). Agent Management authorizes and executes each of their tool calls.
 
 `svc-mcp-gateway` hosts Calendar and Exa tools with FastMCP and makes upstream MCP calls for every user-configured connector. The Agent Compose overlay starts it on the service network. Tool names retain the `<connector-slug>_<tool>` format and existing connector attachments use their stored built-in keys.
 

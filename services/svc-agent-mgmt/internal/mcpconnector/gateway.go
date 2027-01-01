@@ -3,11 +3,15 @@ package mcpconnector
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +56,25 @@ type builtin struct {
 }
 
 func (g *GatewayConfig) toolURL() string { return g.url + "/mcp" }
+
+// verifyRequest checks the gateway's signature over the method, path, acting
+// identity, time, nonce and body. The caller must still reject reused nonces.
+func (g *GatewayConfig) verifyRequest(r *http.Request, body []byte) bool {
+	stamp, nonce := r.Header.Get("X-Gateway-Time"), r.Header.Get("X-Gateway-Nonce")
+	ts, err := strconv.ParseInt(stamp, 10, 64)
+	now := time.Now().Unix()
+	if err != nil || ts < now-30 || ts > now+5 || len(nonce) != 32 || r.URL.RawQuery != "" {
+		return false
+	}
+	sig, err := hex.DecodeString(r.Header.Get("X-Gateway-Signature"))
+	if err != nil {
+		return false
+	}
+	mac := hmac.New(sha256.New, g.signingKey)
+	io.WriteString(mac, strings.Join([]string{"kai.gateway.v1", r.Method, r.URL.EscapedPath(), r.Header.Get(auth.IdentityHeader), stamp, nonce, ""}, "\n"))
+	mac.Write(body)
+	return hmac.Equal(sig, mac.Sum(nil))
+}
 
 func (g *GatewayConfig) request(ctx context.Context, method, path, user string, input any, result any) error {
 	var body io.Reader

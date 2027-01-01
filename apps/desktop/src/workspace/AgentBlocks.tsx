@@ -22,6 +22,7 @@ import { TextInput } from '@astryxdesign/core/TextInput';
 import { Plug, Plus, Sparkle, X } from 'lucide-react';
 import { useState, type ReactNode, type RefObject } from 'react';
 import type { WorkspaceIdentity } from '../platform/session';
+import { displayToolName, matchesToolName } from '../platform/toolName';
 import type { AgentRecord, Scope, Skill } from '../platform/workspace';
 import { toolsOf, type Access, type ConnectorDraft, type Draft } from './agent-draft';
 import { ConnectionLabel, Block, Facts, ScopeLabel, StatusLabel, rowsFor, toolsText, useScopes } from './parts';
@@ -262,9 +263,9 @@ function ConnectorRow({ entry, connector, change, remove, onConnect }: {
           <TextInput label={t('ws.market.filter')} value={filter} onChange={setFilter} />}
         {(market || entry.mode === 'only') && (
           <Grid columns={{ minWidth: 224 }} gap={2}>
-            {tools.filter((tool) => tool.toLowerCase().includes(filter.trim().toLowerCase().replaceAll(' ', '_'))).map((tool) => (
+            {tools.filter((tool) => matchesToolName(tool, filter)).map((tool) => (
               <VStack key={tool} style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
-                <CheckboxInput label={tool} value={picked.has(tool)}
+                <CheckboxInput label={displayToolName(tool)} value={picked.has(tool)}
                   onChange={(on) => change({ mode: 'only', picked: on ? [...entry.picked, tool] : entry.picked.filter((item) => item !== tool) })} />
               </VStack>
             ))}

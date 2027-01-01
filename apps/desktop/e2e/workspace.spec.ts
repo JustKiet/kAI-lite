@@ -95,7 +95,7 @@ test('probes a server and supports credential setup, OAuth return, and local can
   await page.getByLabel('Your token').fill('test-only-credential');
   await page.getByRole('button', { name: 'Connect and test' }).click();
   await expect(page.getByRole('button', { name: 'Disconnect' })).toBeVisible();
-  await expect(page.getByText('read_summary')).toBeVisible();
+  await expect(page.getByText('READ_SUMMARY')).toBeVisible();
   // The add dialog has its own Test button and stays in the page while it animates out.
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Test', exact: true }).click();
@@ -242,7 +242,7 @@ test('creates an agent: Save waits for a name and a model, the model sets the li
   const access = page.getByRole('radiogroup', { name: 'Tool access for Documentation server' });
   await expect(access.getByRole('radio', { name: /^All tools/ })).toBeChecked();
   await access.getByRole('radio', { name: 'Only these' }).check({ force: true });
-  for (const tool of ['list_sections', 'read_summary', 'find_owner', 'recent_changes', 'open_issue', 'export_page']) {
+  for (const tool of ['LIST_SECTIONS', 'READ_SUMMARY', 'FIND_OWNER', 'RECENT_CHANGES', 'OPEN_ISSUE', 'EXPORT_PAGE']) {
     await page.getByRole('checkbox', { name: tool, exact: true }).uncheck({ force: true });
   }
   await expect(page.getByRole('button', { name: /Documentation server.*2 of 8 tools/ })).toBeVisible();
@@ -357,10 +357,10 @@ test('narrows a connector to chosen tools, removes another, and saves the attach
   await open(page, '/agents/contracts', { seed: 'full' });
   const docs = page.getByRole('radiogroup', { name: 'Tool access for Documentation server' });
   await expect(docs.getByRole('radio', { name: 'Only these' })).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'search_pages', exact: true })).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: 'list_sections', exact: true })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'SEARCH_PAGES', exact: true })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'LIST_SECTIONS', exact: true })).not.toBeChecked();
   await expect(page.getByRole('button', { name: /Documentation server.*2 of 8 tools/ })).toBeVisible();
-  await page.getByRole('checkbox', { name: 'list_sections', exact: true }).check({ force: true });
+  await page.getByRole('checkbox', { name: 'LIST_SECTIONS', exact: true }).check({ force: true });
   await expect(page.getByRole('button', { name: /Documentation server.*3 of 8 tools/ })).toBeVisible();
 
   // The server that needs a reconnect starts open, with the banner; leaving it out of the agent is one click.
@@ -374,7 +374,7 @@ test('narrows a connector to chosen tools, removes another, and saves the attach
   await page.getByRole('button', { name: /^Documentation server/ }).click();
   await expect(docs).toBeHidden();
   await page.getByRole('button', { name: /^Documentation server/ }).click();
-  await expect(page.getByRole('checkbox', { name: 'list_sections', exact: true })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'LIST_SECTIONS', exact: true })).toBeChecked();
 
   await page.getByRole('button', { name: 'Remove Contract bundle' }).click();
   await expect(page.getByText('3 unsaved changes')).toBeVisible();
@@ -724,11 +724,11 @@ test('shows a server with its facts and tools, tests it, and disconnects the acc
 
   const tools = page.getByRole('table', { name: 'Tools' });
   await expect(tools.getByRole('row')).toHaveCount(7);
-  await expect(tools.getByRole('cell', { name: 'search_pages' })).toBeVisible();
-  await expect(tools.getByRole('cell', { name: 'export_page' })).toHaveCount(0);
+  await expect(tools.getByRole('cell', { name: 'SEARCH_PAGES' })).toBeVisible();
+  await expect(tools.getByRole('cell', { name: 'EXPORT_PAGE' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show all 8' }).click();
   await expect(tools.getByRole('row')).toHaveCount(9);
-  await expect(tools.getByRole('cell', { name: 'export_page' })).toBeVisible();
+  await expect(tools.getByRole('cell', { name: 'EXPORT_PAGE' })).toBeVisible();
   await page.getByRole('button', { name: 'Show fewer' }).click();
   await expect(tools.getByRole('row')).toHaveCount(7);
 
@@ -768,7 +768,7 @@ test('shows a built-in connector and a shared one without the controls it does n
   await expect(fact(page, 'Authentication')).toHaveText('None — no sign-in needed');
   await expect(page.getByRole('button', { name: 'More actions' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('table', { name: 'Tools' }).getByRole('cell', { name: 'fetch_page' })).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Tools' }).getByRole('cell', { name: 'FETCH_PAGE' })).toBeVisible();
 
   await pane(page, 'Connectors').getByRole('link', { name: /Provider connector/ }).click();
   await expectTitle(page, 'Provider connector');
@@ -1052,21 +1052,6 @@ test('a list pane\'s header and the page header beside it are one band: same hei
     const action = page.getByRole('button', { name }).or(page.getByRole('link', { name })).first();
     expect(await action.evaluate((element) => [...element.querySelectorAll('span')].every((span) => span.scrollWidth <= span.clientWidth))).toBe(true);
   }
-});
-
-test('Sheets shows a glowing status dot and bold label when connected and disconnected', async ({ page }) => {
-  await open(page, '/connectors/sheets', { sheets: true });
-  async function status(label: string, tone: string) {
-    const row = page.getByRole('status').filter({ hasText: label });
-    await expect(row.getByText(label, { exact: true })).toHaveCSS('font-weight', '700');
-    const glow = row.locator('[aria-hidden="true"]').first();
-    await expect(glow).toHaveCSS('filter', /drop-shadow/);
-    expect(await glow.evaluate((el, color) => (el as HTMLElement).style.filter.includes(color), tone)).toBe(true);
-  }
-  await status('Connected', 'success');
-  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirm disconnect' }).click();
-  await status('Disconnected', 'error');
 });
 
 test('marketplace installs a hosted app and requires explicit tool selection', async ({ page }) => {
